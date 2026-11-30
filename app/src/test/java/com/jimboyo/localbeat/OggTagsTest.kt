@@ -161,6 +161,33 @@ class OggTagsTest {
         assertEquals(false, tags("TITLE" to "x").cdRip)
     }
 
+    @Test
+    fun v2SongAiTagsFromVorbisComments() {
+        val c = com.jimboyo.localbeat.tags.VorbisComments(
+            "test",
+            mapOf(
+                "TITLE" to listOf("Winter Song"),
+                "GENRE" to listOf("Jazz", "Vocal Jazz", "Christmas"),
+                "MOOD" to listOf("Warm", "Cozy"),
+                "LOCALBEAT_ENERGY" to listOf("Low"),
+                "LOCALBEAT_TEMPO" to listOf("Slow"),
+                "LOCALBEAT_VOCAL" to listOf("Vocal"),
+                "LOCALBEAT_FAMILIARITY" to listOf("Deep cut"),
+                "LOCALBEAT_OCCASION" to listOf("Dinner Party", "Late Night"),
+                "LOCALBEAT_SONG_YEAR" to listOf("1958"),
+            ),
+        )
+        val t = com.jimboyo.localbeat.library.TrackTags.from(c)
+        assertEquals("Jazz; Vocal Jazz; Christmas", t.genre)
+        assertEquals("Warm; Cozy", t.mood)
+        assertEquals("Low", t.energy)
+        assertEquals("Slow", t.tempo)
+        assertEquals("Vocal", t.vocal)
+        assertEquals("Deep cut", t.familiarity)
+        assertEquals("Dinner Party; Late Night", t.occasions)
+        assertEquals(1958, t.songYear)
+    }
+
     private fun le(out: ByteArrayOutputStream, v: Int) {
         out.write(v and 0xff); out.write((v shr 8) and 0xff); out.write((v shr 16) and 0xff); out.write((v shr 24) and 0xff)
     }

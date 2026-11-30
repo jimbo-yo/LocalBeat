@@ -66,7 +66,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
             query, { ui.searchQuery = it },
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),
             singleLine = true,
-            placeholder = { Text("Albums, artists, moods, genres, songs") },
+            placeholder = { Text("Albums, artists, moods, occasions, genres, songs") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = { ui.searchQuery = ""; focus.requestFocus() }) { Icon(Icons.Default.Clear, "Clear") }
@@ -77,7 +77,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
         val r = results
         LazyColumn(contentPadding = listPadding()) {
             when {
-                query.isBlank() -> item { Hint("Type a name, mood, genre, or decade: “driving”, “jangle pop”, “80s”, “springsteen thunder”.") }
+                query.isBlank() -> item { Hint("Type a name, mood, occasion, genre, or decade: “driving”, “road trip”, “jangle pop”, “80s”, “springsteen thunder”.") }
                 r == null -> Unit
                 r.isEmpty -> item { Hint("Nothing found for “$query”.") }
             }
@@ -91,9 +91,32 @@ fun SearchScreen(ui: Ui, lib: Library) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             r.moods.forEach { m ->
-                                TagChip("${m.name} (${m.albums.size})", isMood = true) {
+                                TagChip("${m.name} (${m.tracks.size})", isMood = true) {
                                     keyboard?.hide()
                                     ui.open(Screen.MoodPage(m.id))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (r.occasions.isNotEmpty() || r.christmas != null) {
+                    item(key = "h-occasions") { Heading(if (r.occasions.isNotEmpty()) "Occasions" else "Seasonal") }
+                    item(key = "occasions-chips") {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            r.occasions.forEach { o ->
+                                TagChip("${o.name} (${o.tracks.size})", isMood = true) {
+                                    keyboard?.hide()
+                                    ui.open(Screen.OccasionPage(o.id))
+                                }
+                            }
+                            r.christmas?.let { xmas ->
+                                TagChip("${xmas.name} (${xmas.tracks.size})", isMood = true) {
+                                    keyboard?.hide()
+                                    ui.open(Screen.ChristmasPage)
                                 }
                             }
                         }

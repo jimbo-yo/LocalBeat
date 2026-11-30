@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,16 +51,20 @@ import com.jimboyo.localbeat.playback.BrowseTree
 
 /**
  * Explore, the entry point for discovering music: Shuffle all, Random album,
- * Recently added, Moods, Genres (with subgenre previews) and Decades.
+ * Recently added, Moods, Occasions, Genres (with subgenre previews), Decades and Christmas.
  */
 @Composable
 fun ExploreScreen(ui: Ui, lib: Library) {
     val onPhone by ui.app.library.onPhoneOnly.collectAsStateWithLifecycle()
+    val includeChristmas by ui.app.library.includeChristmas.collectAsStateWithLifecycle()
     var genresByCount by rememberSaveable { mutableStateOf(true) }
 
     val recent = remember(lib) { lib.recentlyAdded.take(12) }
     val moodsByCount = remember(lib) {
-        lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.albums.size }.thenBy { SortKey.of(it.name) })
+        lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
+    }
+    val occasionsByCount = remember(lib) {
+        lib.occasions.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
     }
     val genres = remember(lib, genresByCount) {
         if (genresByCount) {
@@ -88,9 +93,9 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                         Spacer(Modifier.width(6.dp))
                         Text("Shuffle all", style = MaterialTheme.typography.labelLarge)
                     }
-                    if (lib.albums.isNotEmpty()) {
+                    if (lib.randomAlbumCandidates.isNotEmpty()) {
                         FilledTonalButton(onClick = {
-                            lib.albums.randomOrNull()?.let { album ->
+                            lib.randomAlbumCandidates.randomOrNull()?.let { album ->
                                 ui.player.play(BrowseTree.ALBUM + album.id)
                                 ui.open(Screen.AlbumPage(album.id))
                             }
@@ -99,6 +104,20 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                             Spacer(Modifier.width(6.dp))
                             Text("Random album")
                         }
+                    }
+                }
+                lib.christmas?.let { xmas ->
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MoodPill(xmas) { ui.open(Screen.ChristmasPage) }
+                        FilterChip(
+                            selected = includeChristmas,
+                            onClick = { ui.app.library.setIncludeChristmas(!includeChristmas) },
+                            label = { Text("Include Christmas") },
+                        )
                     }
                 }
             }
@@ -132,7 +151,7 @@ fun ExploreScreen(ui: Ui, lib: Library) {
         item(key = "moods-body") {
             if (moodsByCount.isEmpty()) {
                 Text(
-                    "No mood tags yet. Use AI Genres & Moods in LocalBeat Studio to tag your albums by mood.",
+                    "No mood tags yet. Use AI Genres & Moods in LocalBeat Studio to tag your songs by mood.",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -145,6 +164,24 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                 ) {
                     moodsByCount.forEach { mood ->
                         MoodPill(mood) { ui.open(Screen.MoodPage(mood.id)) }
+                    }
+                }
+            }
+        }
+
+        // ---- Occasions ----
+        if (occasionsByCount.isNotEmpty()) {
+            item(key = "occasions-header") {
+                ExploreSectionHeader(title = "Occasions")
+            }
+            item(key = "occasions-body") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    occasionsByCount.forEach { occ ->
+                        OccasionPill(occ) { ui.open(Screen.OccasionPage(occ.id)) }
                     }
                 }
             }
@@ -230,9 +267,32 @@ private fun MoodPill(mood: AlbumGroup, onClick: () -> Unit) {
         ) {
             Text(mood.name, style = MaterialTheme.typography.labelLarge)
             Text(
-                "${mood.albums.size}",
+                "${mood.tracks.size}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OccasionPill(occasion: AlbumGroup, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(occasion.name, style = MaterialTheme.typography.labelLarge)
+            Text(
+                "${occasion.tracks.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
             )
         }
     }

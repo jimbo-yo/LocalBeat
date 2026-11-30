@@ -79,9 +79,18 @@ class BrowseTree(
                 folder(ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS, subtitle = plural(lib.artists.size, "artist")),
                 folder(SONGS, "Songs", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, subtitle = plural(lib.tracks.size, "song")),
             )
-            MOODS -> lib.moods
-                .sortedWith(compareByDescending<AlbumGroup> { it.albums.size }.thenBy { SortKey.of(it.name) })
-                .map { groupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE) }
+            MOODS -> buildList {
+                val hasOccasions = lib.occasions.isNotEmpty()
+                lib.moods
+                    .sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
+                    .forEach { add(songGroupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE, group = if (hasOccasions) "Moods" else null)) }
+                lib.occasions
+                    .sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
+                    .forEach { add(songGroupItem(OCCASION, it, MediaMetadata.MEDIA_TYPE_GENRE, group = "Occasions")) }
+            }
+            OCCASIONS -> lib.occasions
+                .sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
+                .map { songGroupItem(OCCASION, it, MediaMetadata.MEDIA_TYPE_GENRE) }
             GENRES -> sortedBroadGenres(lib).map { broadGenreItem(it) }
             DECADES -> lib.decades.map { groupItem(DECADE, it, MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS) }
             PLAYLISTS -> playlists().map { playlistItem(it, lib) }
@@ -92,7 +101,13 @@ class BrowseTree(
             ALBUMS -> if (lib.albums.size > AZ_THRESHOLD) albumBuckets(ALBUMS_LETTER, lib.albums) else lib.albums.map { albumItem(it) }
             ALBUMS_LETTER -> lib.albums.filter { Search.indexLetter(it.title).toString() == id }.map { albumItem(it) }
             MOOD -> lib.mood(id)?.let { m ->
-                listOf(shuffleItem(SHUFFLE_MOOD + m.id, m.name, m.albums.sumOf { it.tracks.size })) + m.albums.map { albumItem(it) }
+                listOf(shuffleItem(SHUFFLE_MOOD + m.id, m.name, m.tracks.size)) + listItems(parentId, m.tracks, lib)
+            }
+            OCCASION -> lib.occasion(id)?.let { o ->
+                listOf(shuffleItem(SHUFFLE_OCCASION + o.id, o.name, o.tracks.size)) + listItems(parentId, o.tracks, lib)
+            }
+            CHRISTMAS -> lib.christmas?.let { c ->
+                listOf(shuffleItem(SHUFFLE_CHRISTMAS, c.name, c.tracks.size)) + listItems(CHRISTMAS, c.tracks, lib)
             }
             GENRE -> genreChildren(id, lib)
             GENRE_ALBUMS -> lib.broadGenre(id)?.albums?.let { albums ->
@@ -107,7 +122,7 @@ class BrowseTree(
                     ?.map { albumItem(it) }
             }
             DECADE -> lib.decade(id)?.let { d ->
-                listOf(shuffleItem(SHUFFLE_DECADE + d.id, d.name, d.albums.sumOf { it.tracks.size })) + d.albums.map { albumItem(it) }
+                listOf(shuffleItem(SHUFFLE_DECADE + d.id, d.name, d.tracks.size)) + d.albums.map { albumItem(it) }
             }
             PLAYLIST -> findPlaylist(id)?.let { p ->
                 val tracks = p.tracks(lib)
@@ -125,12 +140,12 @@ class BrowseTree(
         }
     }
 
-    /** Explore, in the phone's order: Shuffle all, Random album, Recently added, Genres, Decades. */
+    /** Explore, in the phone's order: Shuffle all, Random album, Recently added, Genres, Decades, Seasonal. */
     private fun exploreChildren(lib: Library): List<MediaItem> = buildList {
-        if (lib.tracks.isNotEmpty()) {
-            add(playableAction(SHUFFLE_ALL, "Shuffle all", plural(lib.tracks.size, "song")))
+        if (lib.shuffleAllTracks.isNotEmpty()) {
+            add(playableAction(SHUFFLE_ALL, "Shuffle all", plural(lib.shuffleAllTracks.size, "song")))
         }
-        if (lib.albums.isNotEmpty()) {
+        if (lib.randomAlbumCandidates.isNotEmpty()) {
             add(playableAction(RANDOM_ALBUM, "Random album", "Pick a surprise album"))
         }
         lib.recentlyAdded.take(EXPLORE_RECENT_LIMIT).forEach { add(albumItem(it, group = "Recently added")) }
@@ -139,6 +154,14 @@ class BrowseTree(
         }
         sortedBroadGenres(lib).forEach { add(broadGenreItem(it, group = "Genres")) }
         lib.decades.forEach { add(groupItem(DECADE, it, MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, group = "Decades")) }
+        lib.christmas?.let { c ->
+            add(
+                browsable(
+                    CHRISTMAS, c.name, plural(c.tracks.size, "song"), MediaMetadata.MEDIA_TYPE_GENRE,
+                    c.albums.firstNotNullOfOrNull(::artUri), grid = true, group = "Seasonal",
+                )
+            )
+        }
     }
 
     private fun sortedBroadGenres(lib: Library) =
@@ -148,7 +171,7 @@ class BrowseTree(
         val broad = lib.broadGenre(id)
         if (broad != null && broad.subgenres.isNotEmpty()) {
             return buildList {
-                add(shuffleItem(SHUFFLE_GENRE + broad.id, broad.name, broad.albums.sumOf { it.tracks.size }))
+                add(shuffleItem(SHUFFLE_GENRE + broad.id, broad.name, broad.tracks.size))
                 broad.subgenres.forEach { sub ->
                     add(groupItem(GENRE, sub, MediaMetadata.MEDIA_TYPE_GENRE, group = "Subgenres"))
                 }
@@ -165,7 +188,7 @@ class BrowseTree(
             }
         }
         val group = broad?.asGroup() ?: lib.genre(id) ?: return null
-        return listOf(shuffleItem(SHUFFLE_GENRE + group.id, group.name, group.albums.sumOf { it.tracks.size })) +
+        return listOf(shuffleItem(SHUFFLE_GENRE + group.id, group.name, group.tracks.size)) +
             group.albums.map { albumItem(it) }
     }
 
@@ -198,18 +221,24 @@ class BrowseTree(
         val (kind, id) = split(mediaId)
         return when (kind) {
             ROOT -> root()
-            SHUFFLE_ALL -> playableAction(SHUFFLE_ALL, "Shuffle all", plural(lib.tracks.size, "song"))
+            SHUFFLE_ALL -> playableAction(SHUFFLE_ALL, "Shuffle all", plural(lib.shuffleAllTracks.size, "song"))
             RANDOM_ALBUM -> playableAction(RANDOM_ALBUM, "Random album", "Pick a surprise album")
             ALBUM -> lib.album(id)?.let { albumItem(it) }
             ARTIST -> lib.artist(id)?.let { artistItem(it) }
             ARTIST_ALL -> lib.artist(id)?.let { playableAction(ARTIST_ALL + it.id, it.name, plural(it.tracks.size, "song")) }
             SHUFFLE_ARTIST -> lib.artist(id)?.let { shuffleItem(SHUFFLE_ARTIST + it.id, it.name, it.tracks.size) }
-            MOOD -> lib.mood(id)?.let { groupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE) }
-            SHUFFLE_MOOD -> lib.mood(id)?.let { shuffleItem(SHUFFLE_MOOD + it.id, it.name, it.albums.sumOf { a -> a.tracks.size }) }
+            MOOD -> lib.mood(id)?.let { songGroupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE) }
+            SHUFFLE_MOOD -> lib.mood(id)?.let { shuffleItem(SHUFFLE_MOOD + it.id, it.name, it.tracks.size) }
+            OCCASION -> lib.occasion(id)?.let { songGroupItem(OCCASION, it, MediaMetadata.MEDIA_TYPE_GENRE) }
+            SHUFFLE_OCCASION -> lib.occasion(id)?.let { shuffleItem(SHUFFLE_OCCASION + it.id, it.name, it.tracks.size) }
+            CHRISTMAS -> lib.christmas?.let { c ->
+                browsable(CHRISTMAS, c.name, plural(c.tracks.size, "song"), MediaMetadata.MEDIA_TYPE_GENRE, c.albums.firstNotNullOfOrNull(::artUri), grid = true)
+            }
+            SHUFFLE_CHRISTMAS -> lib.christmas?.let { shuffleItem(SHUFFLE_CHRISTMAS, it.name, it.tracks.size) }
             GENRE -> lib.broadGenre(id)?.let { broadGenreItem(it) } ?: lib.genre(id)?.let { groupItem(GENRE, it, MediaMetadata.MEDIA_TYPE_GENRE) }
-            SHUFFLE_GENRE -> (lib.broadGenre(id)?.asGroup() ?: lib.genre(id))?.let { shuffleItem(SHUFFLE_GENRE + it.id, it.name, it.albums.sumOf { a -> a.tracks.size }) }
+            SHUFFLE_GENRE -> (lib.broadGenre(id)?.asGroup() ?: lib.genre(id))?.let { shuffleItem(SHUFFLE_GENRE + it.id, it.name, it.tracks.size) }
             DECADE -> lib.decade(id)?.let { groupItem(DECADE, it, MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS) }
-            SHUFFLE_DECADE -> lib.decade(id)?.let { shuffleItem(SHUFFLE_DECADE + it.id, it.name, it.albums.sumOf { a -> a.tracks.size }) }
+            SHUFFLE_DECADE -> lib.decade(id)?.let { shuffleItem(SHUFFLE_DECADE + it.id, it.name, it.tracks.size) }
             PLAYLIST -> findPlaylist(id)?.let { playlistItem(it, lib) }
             SHUFFLE_PLAYLIST -> findPlaylist(id)?.let { p -> shuffleItem(SHUFFLE_PLAYLIST + id, p.name, p.tracks(lib).size) }
             else -> trackIdOf(mediaId)?.let(lib::track)?.let { trackItem(it, lib) }
@@ -221,7 +250,11 @@ class BrowseTree(
     fun search(query: String, lib: Library): List<MediaItem> =
         searchMediaIds(query, lib).mapNotNull { id ->
             when {
-                id.startsWith(MOOD) -> lib.mood(id.removePrefix(MOOD))?.let { groupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE) }
+                id == CHRISTMAS -> lib.christmas?.let { c ->
+                    browsable(CHRISTMAS, c.name, plural(c.tracks.size, "song"), MediaMetadata.MEDIA_TYPE_GENRE, c.albums.firstNotNullOfOrNull(::artUri), grid = true)
+                }
+                id.startsWith(MOOD) -> lib.mood(id.removePrefix(MOOD))?.let { songGroupItem(MOOD, it, MediaMetadata.MEDIA_TYPE_GENRE) }
+                id.startsWith(OCCASION) -> lib.occasion(id.removePrefix(OCCASION))?.let { songGroupItem(OCCASION, it, MediaMetadata.MEDIA_TYPE_GENRE) }
                 id.startsWith(GENRE) -> lib.genre(id.removePrefix(GENRE))?.let { groupItem(GENRE, it, MediaMetadata.MEDIA_TYPE_GENRE) }
                 id.startsWith(DECADE) -> lib.decade(id.removePrefix(DECADE))?.let { groupItem(DECADE, it, MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS) }
                 id.startsWith(PLAYLIST) -> findPlaylist(id.removePrefix(PLAYLIST))?.let { playlistItem(it, lib) }
@@ -231,11 +264,14 @@ class BrowseTree(
             }
         }
 
-    /** Ordered media IDs for Android Auto search (Moods, Genres, Decades, Playlists, Artists, Albums, Songs). */
+    /** Ordered media IDs for Android Auto search (Moods, Occasions, Christmas, Genres, Decades, Playlists, Artists, Albums, Songs). */
     internal fun searchMediaIds(query: String, lib: Library): List<String> {
         val q = searchKey(query)
         if (q.isEmpty()) return emptyList()
+        val xmasHit = if (lib.christmas != null && score("Christmas", q) > 0) listOf(CHRISTMAS) else emptyList()
         return ranked(lib.moods, q) { it.name }.take(SEARCH_LIMIT).map { MOOD + it.id } +
+            ranked(lib.occasions, q) { it.name }.take(SEARCH_LIMIT).map { OCCASION + it.id } +
+            xmasHit +
             ranked(lib.genres, q) { it.name }.take(SEARCH_LIMIT).map { GENRE + it.id } +
             ranked(lib.decades, q) { it.name }.take(SEARCH_LIMIT).map { DECADE + it.id } +
             ranked(playlists(), q) { it.name }.take(SEARCH_LIMIT).map { PLAYLIST + it.id } +
@@ -278,18 +314,22 @@ class BrowseTree(
             ALBUM -> lib.album(id)?.tracks
             ARTIST, ARTIST_ALL -> lib.artist(id)?.tracks
             SHUFFLE_ARTIST -> lib.artist(id)?.tracks?.shuffled()
-            GENRE -> (lib.broadGenre(id)?.albums ?: lib.genre(id)?.albums)?.flatMap { it.tracks }
-            SHUFFLE_GENRE -> (lib.broadGenre(id)?.albums ?: lib.genre(id)?.albums)?.flatMap { it.tracks }?.shuffled()
-            MOOD -> lib.mood(id)?.albums?.flatMap { it.tracks }
-            SHUFFLE_MOOD -> lib.mood(id)?.albums?.flatMap { it.tracks }?.shuffled()
-            DECADE -> lib.decade(id)?.albums?.flatMap { it.tracks }
-            SHUFFLE_DECADE -> lib.decade(id)?.albums?.flatMap { it.tracks }?.shuffled()
+            GENRE -> lib.broadGenre(id)?.tracks ?: lib.genre(id)?.tracks
+            SHUFFLE_GENRE -> (lib.broadGenre(id)?.tracks ?: lib.genre(id)?.tracks)?.shuffled()
+            MOOD -> lib.mood(id)?.tracks
+            SHUFFLE_MOOD -> lib.mood(id)?.tracks?.shuffled()
+            OCCASION -> lib.occasion(id)?.tracks
+            SHUFFLE_OCCASION -> lib.occasion(id)?.tracks?.shuffled()
+            CHRISTMAS -> lib.christmas?.tracks
+            SHUFFLE_CHRISTMAS -> lib.christmas?.tracks?.shuffled()
+            DECADE -> lib.decade(id)?.tracks
+            SHUFFLE_DECADE -> lib.decade(id)?.tracks?.shuffled()
             PLAYLIST -> findPlaylist(id)?.tracks(lib)
             SHUFFLE_PLAYLIST -> findPlaylist(id)?.tracks(lib)?.shuffled()
             SHUFFLED -> tracksFor(id, lib)?.shuffled()
             SONGS -> lib.tracks
-            SHUFFLE_ALL -> lib.tracks.shuffled()
-            RANDOM_ALBUM -> lib.albums.randomOrNull()?.tracks.orEmpty()
+            SHUFFLE_ALL -> lib.shuffleAllTracks.shuffled()
+            RANDOM_ALBUM -> lib.randomAlbumCandidates.randomOrNull()?.tracks.orEmpty()
             else -> null
         }
     }
@@ -311,7 +351,7 @@ class BrowseTree(
         }
 
         if (listOf(q, title, artist, albumName, playlistName, genreName).all { it.isEmpty() }) {
-            return Queue(lib.tracks.shuffled(), 0) // "play music on LocalBeat"
+            return Queue(lib.shuffleAllTracks.shuffled(), 0) // "play music on LocalBeat"
         }
         if (playlistName.isNotEmpty()) {
             ranked(playlists(), playlistName) { it.name }.firstOrNull()?.let { return Queue(it.tracks(lib), 0) }
@@ -345,15 +385,19 @@ class BrowseTree(
             MediaStore.Audio.Media.ENTRY_CONTENT_TYPE ->
                 ranked(lib.tracks, q) { it.title }.firstOrNull()?.let { return ofTrack(it) }
         }
-        // Free text: the best match wins across playlists, moods, genres, decades, artists, albums, songs.
+        // Free text: the best match wins across playlists, moods, occasions, Christmas, genres, decades, artists, albums, songs.
         val moodHit = ranked(lib.moods, tagQ) { it.name }.firstOrNull()
+        val occasionHit = ranked(lib.occasions, tagQ) { it.name }.firstOrNull()
+        val christmasHit = lib.christmas?.takeIf { tagQ in CHRISTMAS_VOICE_KEYS }
         val genreHit = ranked(lib.genres, tagQ) { it.name }.firstOrNull()
         val decadeHit = matchDecade(tagQ, lib)
         val best = listOfNotNull(
             ranked(playlists(), q) { it.name }.firstOrNull()?.let { score(it.name, q) + 0.1 to Queue(it.tracks(lib), 0) },
-            moodHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.albums.flatMap { a -> a.tracks }.shuffled(), 0) },
-            genreHit?.let { score(it.name, tagQ) + 0.04 to Queue((lib.broadGenre(it.id)?.albums ?: it.albums).flatMap { a -> a.tracks }.shuffled(), 0) },
-            decadeHit?.let { 3.03 to Queue(it.albums.flatMap { a -> a.tracks }.shuffled(), 0) },
+            christmasHit?.let { 3.06 to Queue(it.tracks.shuffled(), 0) },
+            moodHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0) },
+            occasionHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0) },
+            genreHit?.let { score(it.name, tagQ) + 0.04 to Queue((lib.broadGenre(it.id)?.tracks ?: it.tracks).shuffled(), 0) },
+            decadeHit?.let { 3.03 to Queue(it.tracks.shuffled(), 0) },
             ranked(lib.artists, q) { it.name }.firstOrNull()?.let { score(it.name, q) to Queue(it.tracks, 0) },
             ranked(lib.albums, q) { it.title }.firstOrNull()?.let { score(it.title, q) - 0.1 to Queue(it.tracks, 0) },
             ranked(lib.tracks, q) { it.title }.firstOrNull()?.let { score(it.title, q) - 0.2 to ofTrack(it) },
@@ -363,11 +407,13 @@ class BrowseTree(
 
     private fun matchMoodGenreOrDecade(q: String, lib: Library): List<Track>? {
         if (q.isEmpty()) return null
-        ranked(lib.moods, q) { it.name }.firstOrNull()?.let { m -> return m.albums.flatMap { it.tracks } }
+        if (q in CHRISTMAS_VOICE_KEYS) lib.christmas?.let { return it.tracks }
+        ranked(lib.moods, q) { it.name }.firstOrNull()?.let { return it.tracks }
+        ranked(lib.occasions, q) { it.name }.firstOrNull()?.let { return it.tracks }
         ranked(lib.genres, q) { it.name }.firstOrNull()?.let { g ->
-            return (lib.broadGenre(g.id)?.albums ?: g.albums).flatMap { it.tracks }
+            return lib.broadGenre(g.id)?.tracks ?: g.tracks
         }
-        matchDecade(q, lib)?.let { d -> return d.albums.flatMap { it.tracks } }
+        matchDecade(q, lib)?.let { return it.tracks }
         return null
     }
 
@@ -446,6 +492,10 @@ class BrowseTree(
 
     private fun groupItem(kind: String, g: AlbumGroup, type: Int, group: String? = null): MediaItem = browsable(
         kind + g.id, g.name, plural(g.albums.size, "album"), type, g.albums.firstNotNullOfOrNull(::artUri), grid = true, group = group,
+    )
+
+    private fun songGroupItem(kind: String, g: AlbumGroup, type: Int, group: String? = null): MediaItem = browsable(
+        kind + g.id, g.name, plural(g.tracks.size, "song"), type, g.albums.firstNotNullOfOrNull(::artUri), grid = true, group = group,
     )
 
     private fun broadGenreItem(bg: BroadGenreGroup, group: String? = null): MediaItem = browsable(
@@ -530,6 +580,7 @@ class BrowseTree(
         const val EXPLORE = "explore"
         const val BROWSE = "browse"
         const val MOODS = "moods"
+        const val OCCASIONS = "occasions"
         const val GENRES = "genres"
         const val LIBRARY = "library"
         const val MORE = "more"
@@ -549,6 +600,8 @@ class BrowseTree(
         const val GENRE_ALBUMS = "genrealbums:"
         const val GENRE_ALBUMS_LETTER = "genrealbumsletter:"
         const val MOOD = "mood:"
+        const val OCCASION = "occasion:"
+        const val CHRISTMAS = "christmas"
         const val DECADE = "decade:"
         const val SHUFFLE_ALL = "shuffleall"
         const val RANDOM_ALBUM = "randomalbum"
@@ -557,8 +610,12 @@ class BrowseTree(
         const val SHUFFLED = "shuffled:"
         const val SHUFFLE_PLAYLIST = "shuffleplaylist:"
         const val SHUFFLE_MOOD = "shufflemood:"
+        const val SHUFFLE_OCCASION = "shuffleoccasion:"
+        const val SHUFFLE_CHRISTMAS = "shufflechristmas"
         const val SHUFFLE_DECADE = "shuffledecade:"
         const val TRACK = "t:"
+
+        private val CHRISTMAS_VOICE_KEYS = setOf("christmas", "xmas", "holiday")
 
         private const val SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
         const val EXTRA_MEDIA_PLAYLIST = "android.intent.extra.playlist"

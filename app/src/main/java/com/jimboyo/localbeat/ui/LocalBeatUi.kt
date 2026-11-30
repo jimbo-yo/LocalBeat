@@ -83,7 +83,9 @@ sealed interface Screen {
     data class BroadGenrePage(val id: String) : Screen
     data class GenrePage(val id: String) : Screen
     data class MoodPage(val id: String) : Screen
+    data class OccasionPage(val id: String) : Screen
     data class DecadePage(val id: String) : Screen
+    data object ChristmasPage : Screen
     data object RecentPage : Screen
     data class PlaylistPage(val id: String) : Screen
     data object NowPlaying : Screen
@@ -229,7 +231,9 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
                     top is Screen.BroadGenrePage -> lib.broadGenre(top.id)?.let { BroadGenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
                     top is Screen.GenrePage -> (lib.broadGenre(top.id)?.asGroup() ?: lib.genre(top.id))?.let { GenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
                     top is Screen.MoodPage -> lib.mood(top.id)?.let { MoodPage(ui, lib, it) } ?: Message("This mood isn't available right now.", "Back", ui::back)
+                    top is Screen.OccasionPage -> lib.occasion(top.id)?.let { OccasionPage(ui, lib, it) } ?: Message("This occasion isn't available right now.", "Back", ui::back)
                     top is Screen.DecadePage -> lib.decade(top.id)?.let { DecadePage(ui, lib, it) } ?: Message("This decade isn't available right now.", "Back", ui::back)
+                    top == Screen.ChristmasPage -> lib.christmas?.let { ChristmasPage(ui, lib, it) } ?: Message("No Christmas songs are available right now.", "Back", ui::back)
                     top == Screen.RecentPage -> AlbumGrid(ui, lib.recentlyAdded) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
                     top is Screen.PlaylistPage -> PlaylistPage(ui, lib, top.id)
                     else -> when (ui.dest) {
@@ -348,7 +352,9 @@ private fun BackBar(ui: Ui, lib: Library, top: Screen) {
                 is Screen.BroadGenrePage -> lib.broadGenre(top.id)?.name.orEmpty()
                 is Screen.GenrePage -> (lib.broadGenre(top.id)?.name ?: lib.genre(top.id)?.name).orEmpty()
                 is Screen.MoodPage -> lib.mood(top.id)?.name.orEmpty()
+                is Screen.OccasionPage -> lib.occasion(top.id)?.name.orEmpty()
                 is Screen.DecadePage -> lib.decade(top.id)?.name.orEmpty()
+                Screen.ChristmasPage -> "Christmas"
                 Screen.RecentPage -> "Recently added"
                 is Screen.PlaylistPage -> ui.app.playlist(top.id)?.name.orEmpty()
                 Screen.NowPlaying -> ""

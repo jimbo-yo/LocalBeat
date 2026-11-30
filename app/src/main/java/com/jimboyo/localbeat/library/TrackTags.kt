@@ -18,6 +18,12 @@ data class TrackTags(
     val hasEmbeddedArt: Boolean = false,
     /** `LOCALBEAT_SOURCE=CD`: Studio's phone sync made this file from a verified CD rip. */
     val cdRip: Boolean = false,
+    val energy: String = "",
+    val tempo: String = "",
+    val vocal: String = "",
+    val familiarity: String = "",
+    val occasions: String = "",
+    val songYear: Int = 0,
 ) {
     companion object {
         /** cyanrip writes lowercase keys and whipper uppercase; lookups are case-insensitive. */
@@ -37,6 +43,12 @@ data class TrackTags(
             musicBrainzAlbumId = c["MUSICBRAINZ_ALBUMID"].orEmpty(),
             hasEmbeddedArt = c.hasPicture,
             cdRip = c["LOCALBEAT_SOURCE"].equals("CD", ignoreCase = true),
+            energy = c["LOCALBEAT_ENERGY"].orEmpty(),
+            tempo = c["LOCALBEAT_TEMPO"].orEmpty(),
+            vocal = c["LOCALBEAT_VOCAL"].orEmpty(),
+            familiarity = c["LOCALBEAT_FAMILIARITY"].orEmpty(),
+            occasions = c.all("LOCALBEAT_OCCASION").filter { it.isNotBlank() }.joinToString("; "),
+            songYear = year(c["LOCALBEAT_SONG_YEAR"]),
         )
 
         /** "07", "7/12" -> 7 */

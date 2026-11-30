@@ -54,6 +54,9 @@ class LibraryRepository(private val context: Context) {
     private val _onPhoneOnly = MutableStateFlow(prefs.getBoolean("onPhoneOnly", false))
     /** The lists show only what plays without the server: the phone's songs and the server songs kept on it. */
     val onPhoneOnly: StateFlow<Boolean> = _onPhoneOnly.asStateFlow()
+    private val _includeChristmas = MutableStateFlow(prefs.getBoolean("includeChristmas", false))
+    /** Whether Christmas songs are included in Shuffle all and normal Explore views. */
+    val includeChristmas: StateFlow<Boolean> = _includeChristmas.asStateFlow()
     /** Server songs kept on the phone (Connected edition). */
     @Volatile private var keptIds: Set<String> = emptySet()
     /** Whether the music server is connected; while it isn't, only what plays without it is shown. */
@@ -115,6 +118,13 @@ class LibraryRepository(private val context: Context) {
         if (_onPhoneOnly.value == on) return
         _onPhoneOnly.value = on
         prefs.edit().putBoolean("onPhoneOnly", on).apply()
+        scope.launch { republish() }
+    }
+
+    fun setIncludeChristmas(on: Boolean) {
+        if (_includeChristmas.value == on) return
+        _includeChristmas.value = on
+        prefs.edit().putBoolean("includeChristmas", on).apply()
         scope.launch { republish() }
     }
 
@@ -211,11 +221,12 @@ class LibraryRepository(private val context: Context) {
     @Synchronized
     private fun publish(phone: List<Track>) {
         phoneTracks = phone
-        val all = Library(Library.merge(phone, serverTracks), Library.standIns(phone, serverTracks))
+        val incXmas = _includeChristmas.value
+        val all = Library(Library.merge(phone, serverTracks), Library.standIns(phone, serverTracks), includeChristmas = incXmas)
         _library.value = all
         _shown.value =
             if ((serverConnected && !_onPhoneOnly.value) || all.tracks.none { it.onServer }) all
-            else Library(all.tracks.filter { !it.onServer || it.id in keptIds }, all.standIns)
+            else Library(all.tracks.filter { !it.onServer || it.id in keptIds }, all.standIns, includeChristmas = incXmas)
     }
 
     private class Row(val id: Long, val path: String, val modified: Long, val size: Long, val durationMs: Long, val dateAdded: Long)
@@ -264,6 +275,12 @@ class LibraryRepository(private val context: Context) {
             cdRip = tags.cdRip,
             musicBrainzAlbumId = tags.musicBrainzAlbumId,
             hasEmbeddedArt = tags.hasEmbeddedArt,
+            energy = tags.energy,
+            tempo = tags.tempo,
+            vocal = tags.vocal,
+            familiarity = tags.familiarity,
+            occasions = tags.occasions,
+            songYear = tags.songYear,
         )
     }
 
