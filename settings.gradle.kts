@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "LocalBeat"
-include(":app")
+include(":core", ":app", ":tv")

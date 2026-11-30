@@ -78,6 +78,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
+
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")
