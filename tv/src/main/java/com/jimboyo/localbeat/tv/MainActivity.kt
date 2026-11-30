@@ -30,6 +30,9 @@ import com.jimboyo.localbeat.tv.player.TvPlayer
 import com.jimboyo.localbeat.tv.ui.CoverArtCache
 import com.jimboyo.localbeat.tv.ui.EntryPoint
 import com.jimboyo.localbeat.tv.ui.ExplorePage
+import com.jimboyo.localbeat.tv.ui.LibraryPage
+import com.jimboyo.localbeat.tv.ui.LibraryRoute
+import com.jimboyo.localbeat.tv.ui.LibraryTab
 import com.jimboyo.localbeat.tv.ui.LocalBeatTvTheme
 import com.jimboyo.localbeat.tv.ui.NotYetPage
 import com.jimboyo.localbeat.tv.ui.NowPlayingScreen
@@ -58,6 +61,8 @@ class MainActivity : ComponentActivity() {
     private var setupBusy by mutableStateOf(false)
     private var showSetup by mutableStateOf(false)
     private var page by mutableStateOf(EntryPoint.EXPLORE)
+    private var libraryTab by mutableStateOf(LibraryTab.ALBUMS)
+    private var libraryStack by mutableStateOf<List<LibraryRoute>>(listOf(LibraryRoute.Home))
     private var nowPlaying by mutableStateOf(false)
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
@@ -72,6 +77,9 @@ class MainActivity : ComponentActivity() {
                     when {
                         nowPlaying -> nowPlaying = false
                         showSetup && session != null -> showSetup = false
+                        page == EntryPoint.LIBRARY && libraryStack.size > 1 -> {
+                            libraryStack = libraryStack.dropLast(1)
+                        }
                         else -> {
                             isEnabled = false
                             onBackPressedDispatcher.onBackPressed()
@@ -152,7 +160,15 @@ class MainActivity : ComponentActivity() {
                                 onPlayPause = { cur.player.playPause() },
                             )
                             Row(modifier = Modifier.weight(1f)) {
-                                Rail(current = page, onSelect = { page = it })
+                                Rail(
+                                    current = page,
+                                    onSelect = { selected ->
+                                        if (selected == EntryPoint.LIBRARY && page == EntryPoint.LIBRARY) {
+                                            libraryStack = listOf(LibraryRoute.Home)
+                                        }
+                                        page = selected
+                                    },
+                                )
                                 Box(modifier = Modifier.weight(1f)) {
                                     when (page) {
                                         EntryPoint.EXPLORE -> ExplorePage(
@@ -163,6 +179,16 @@ class MainActivity : ComponentActivity() {
                                                 setupError = null
                                                 showSetup = true
                                             },
+                                        )
+
+                                        EntryPoint.LIBRARY -> LibraryPage(
+                                            library = cur.library,
+                                            coverCache = cur.covers,
+                                            tab = libraryTab,
+                                            route = libraryStack.last(),
+                                            onSelectTab = { libraryTab = it },
+                                            onNavigate = { next -> libraryStack = libraryStack + next },
+                                            onPlayTracks = { tracks, idx -> playAndOpen(cur, tracks, idx) },
                                         )
 
                                         else -> NotYetPage(page.label)
@@ -229,9 +255,9 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun playAndOpen(cur: ReadySession, queue: List<Track>) {
+    private fun playAndOpen(cur: ReadySession, queue: List<Track>, startIndex: Int = 0) {
         if (queue.isEmpty()) return
-        cur.player.play(queue, 0, 0L)
+        cur.player.play(queue, startIndex, 0L)
         nowPlaying = true
     }
 

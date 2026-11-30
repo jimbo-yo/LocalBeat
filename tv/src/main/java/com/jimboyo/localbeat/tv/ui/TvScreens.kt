@@ -61,8 +61,9 @@ fun CoverBox(
     cache: CoverArtCache,
     coverId: String,
     modifier: Modifier = Modifier,
+    size: Int = 600,
 ) {
-    val bmp = rememberCoverBitmap(cache, coverId)
+    val bmp = rememberCoverBitmap(cache, coverId, size)
     val shape = RoundedCornerShape(8.dp)
     if (bmp != null) {
         Image(
