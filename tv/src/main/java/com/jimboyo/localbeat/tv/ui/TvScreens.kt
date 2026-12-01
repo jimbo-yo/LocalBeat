@@ -51,6 +51,7 @@ import com.jimboyo.localbeat.tv.R
 import com.jimboyo.localbeat.tv.core.Playing
 import com.jimboyo.localbeat.tv.player.PlaybackStatus
 import com.jimboyo.localbeat.tv.player.PlayerState
+import com.jimboyo.localbeat.tv.player.SurroundMode
 
 enum class EntryPoint(val label: String) {
     EXPLORE("Explore"),
@@ -336,12 +337,14 @@ fun NotYetPage(name: String) {
 @Composable
 fun NowPlayingScreen(
     state: PlayerState,
+    surround: SurroundMode,
     coverCache: CoverArtCache,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onJump: (Int) -> Unit,
     onRandomAlbum: () -> Unit,
+    onCycleSurround: () -> Unit,
 ) {
     val song = state.currentTrack
     if (song == null) {
@@ -484,6 +487,25 @@ fun NowPlayingScreen(
                     modifier = Modifier.focusRequester(playFocus),
                 )
                 TvButton(label = "Next", onClick = onNext, minWidth = 116.dp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TvButton(
+                    label = surround.label,
+                    onClick = onCycleSurround,
+                    minWidth = 200.dp,
+                )
+                if (surround != SurroundMode.OFF) {
+                    Text(
+                        text = "DPL II",
+                        color = TvColors.gold,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
 

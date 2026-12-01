@@ -28,6 +28,7 @@ import com.jimboyo.localbeat.tv.core.TvPlaylist
 import com.jimboyo.localbeat.tv.core.TvQueueStore
 import com.jimboyo.localbeat.tv.core.TvSearchIndex
 import com.jimboyo.localbeat.tv.core.TvSubsonic
+import com.jimboyo.localbeat.tv.player.SurroundMode
 import com.jimboyo.localbeat.tv.player.TvPlayer
 import com.jimboyo.localbeat.tv.ui.CoverArtCache
 import com.jimboyo.localbeat.tv.ui.EntryPoint
@@ -136,14 +137,17 @@ class MainActivity : ComponentActivity() {
 
                     nowPlaying -> {
                         val playerState by cur.player.state.collectAsState()
+                        val surround by cur.player.surround.collectAsState()
                         NowPlayingScreen(
                             state = playerState,
+                            surround = surround,
                             coverCache = cur.covers,
                             onPlayPause = { cur.player.playPause() },
                             onPrevious = { cur.player.previous() },
                             onNext = { cur.player.next() },
                             onJump = { cur.player.jump(it) },
                             onRandomAlbum = { playRandomAlbum(cur) },
+                            onCycleSurround = { cur.player.cycleSurround() },
                         )
                     }
 
@@ -363,9 +367,18 @@ class MainActivity : ComponentActivity() {
                     .apply()
 
                 session?.player?.release()
-                val player = TvPlayer(applicationContext, sub) { saved ->
-                    prefs.edit().putString(KEY_QUEUE, TvQueueStore.toJson(saved)).apply()
-                }
+                val savedSurround = SurroundMode.fromName(prefs.getString(KEY_SURROUND, null))
+                val player = TvPlayer(
+                    context = applicationContext,
+                    subsonic = sub,
+                    onSaveQueue = { saved ->
+                        prefs.edit().putString(KEY_QUEUE, TvQueueStore.toJson(saved)).apply()
+                    },
+                    initialSurround = savedSurround,
+                    onSurroundChanged = { mode ->
+                        prefs.edit().putString(KEY_SURROUND, mode.name).apply()
+                    },
+                )
                 val saved = TvQueueStore.fromJson(prefs.getString(KEY_QUEUE, null))
                 val restored = saved?.let { TvQueueStore.restore(it) { id -> library.track(id) != null } }
                 if (restored != null) {
@@ -407,6 +420,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_USER = "user"
         private const val KEY_SECRET = "secret"
         private const val KEY_QUEUE = "queue"
+        private const val KEY_SURROUND = "surround_mode"
         private const val DEFAULT_SERVER = "http://192.168.50.143:4533"
         private const val DEFAULT_DEV_LOGIN = "http://192.168.50.63:8765/login.json"
         private const val SEEK_MS = 10_000L

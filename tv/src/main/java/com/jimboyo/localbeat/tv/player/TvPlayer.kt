@@ -1,12 +1,17 @@
 package com.jimboyo.localbeat.tv.player
 
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.tv.core.SavedQueue
 import com.jimboyo.localbeat.tv.core.TvSubsonic
@@ -52,12 +57,24 @@ class TvPlayer(
     context: Context,
     private val subsonic: TvSubsonic,
     private val onSaveQueue: (SavedQueue) -> Unit,
+    initialSurround: SurroundMode = SurroundMode.OFF,
+    private val onSurroundChanged: (SurroundMode) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val _surround = MutableStateFlow(initialSurround)
+    val surround: StateFlow<SurroundMode> = _surround.asStateFlow()
+
+    fun cycleSurround(): SurroundMode {
+        val next = _surround.value.next()
+        _surround.value = next
+        onSurroundChanged(next)
+        return next
+    }
 
     private var exo: ExoPlayer? = null
     private var tickJob: Job? = null
@@ -89,13 +106,27 @@ class TvPlayer(
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun ensureExo(): ExoPlayer {
         exo?.let { return it }
+        val proLogic = ProLogicProcessor { _surround.value }
+        val renderers = object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(proLogic))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+        }
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        return ExoPlayer.Builder(appContext)
+        return ExoPlayer.Builder(appContext, renderers)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
