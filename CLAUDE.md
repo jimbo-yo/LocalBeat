@@ -23,9 +23,16 @@ encodings.
   `adb kill-server; adb start-server`
 - Music lives in `/sdcard/Music` ("Internal Storage/Music")
 
-## The library (contract with LocalBeat Studio)
+## The library (contract with LocalBeat Studio — legacy offline edition)
 
-Put on the phone by **LocalBeat Studio's phone sync** (`localbeat sync` / the Phone
+> **Decided 2026-12-01 (`docs/adr/0002-retire-phone-sync-for-kept.md`):** Studio's
+> USB/Wi-Fi Phone Sync is being retired in favour of per-device **Kept** albums
+> and playlists managed from both the phone and Studio through the music server.
+> When the Connected edition has a music server enabled, it ignores
+> `/sdcard/Music/`. The notes below apply to the legacy Offline edition (and
+> Connected with no music server).
+
+Previously put on the phone by **LocalBeat Studio's phone sync** (`localbeat sync` / the Phone
 tab; it replaced phone-sync.py on 2026-11-08). It makes Opus at sync time
 from two libraries: `~/Music/FLAC` (verified CD rips) and
 `~/Music/Miscellaneous` (older MP3/AAC/fre:ac copies, re-tagged from

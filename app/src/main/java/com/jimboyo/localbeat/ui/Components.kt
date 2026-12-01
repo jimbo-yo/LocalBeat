@@ -73,61 +73,97 @@ fun queueActions(ui: Ui, mediaId: String, tracks: () -> List<Track>): List<Actio
     Action("Add to playlist…") { ui.addToPlaylist = tracks() },
 )
 
-/**
- * "Keep on phone" / "Remove from phone" for whatever of these is on the music server.
- * Only kept songs can be removed: synced albums (put on by Studio) are Studio's to remove.
- */
-fun keepActions(ui: Ui, tracks: () -> List<Track>): List<Action> {
+/** What a Keep button or menu action targets (ADR-0002: albums and server playlists). */
+sealed interface KeepTarget {
+    val tracks: List<Track>
+    data class Albums(val albumIds: List<String>, override val tracks: List<Track>) : KeepTarget
+    data class PlaylistTarget(val playlistId: String, override val tracks: List<Track>) : KeepTarget
+}
+
+/** "Keep on phone" / "Remove from phone" for one or more albums on the music server. */
+fun keepAlbumsActions(ui: Ui, albumIds: List<String>, tracks: List<Track>): List<Action> {
     val server = ui.app.server ?: return emptyList()
-    val list = tracks().filter { it.onServer }
-    if (list.isEmpty()) return emptyList()
-    val pinned = ui.offline.pinned
+    if (albumIds.isEmpty() || tracks.none { it.onServer }) return emptyList()
+    val kept = ui.offline.keptAlbums
+    val unkept = albumIds.filter { it !in kept }
+    val already = albumIds.filter { it in kept }
     return listOfNotNull(
-        Action("Keep on phone") { keep(ui, list) }.takeIf { list.any { it.id !in pinned } },
+        Action("Keep on phone") {
+            server.keepAlbums(unkept)
+            ui.toast(if (unkept.size == 1) "Keeping album on this phone" else "Keeping ${unkept.size} albums on this phone")
+        }.takeIf { unkept.isNotEmpty() },
         Action("Remove from phone") {
-            server.unpin(list.map { it.id })
+            server.unkeepAlbums(already)
             ui.toast("Removed from phone")
-        }.takeIf { list.any { it.id in pinned } },
+        }.takeIf { already.isNotEmpty() },
     )
 }
 
-private fun keep(ui: Ui, list: List<Track>) {
-    val server = ui.app.server ?: return
-    val new = list.count { it.id !in ui.offline.pinned }
-    server.pin(list)
-    ui.toast(if (new == 1) "Keeping 1 song on this phone" else "Keeping $new songs on this phone")
+/** "Keep on phone" / "Remove from phone" for a server playlist. */
+fun keepPlaylistActions(ui: Ui, playlistId: String, onServer: Boolean, tracks: List<Track>): List<Action> {
+    val server = ui.app.server ?: return emptyList()
+    if (!onServer) return emptyList()
+    val realId = server.playlistId(playlistId)
+    val isKept = realId in ui.offline.keptPlaylists
+    return listOf(
+        if (!isKept) Action("Keep on phone") {
+            server.keepPlaylist(realId)
+            ui.toast("Keeping playlist on this phone")
+        } else Action("Remove from phone") {
+            server.unkeepPlaylist(realId)
+            ui.toast("Removed from phone")
+        }
+    )
 }
 
 /**
- * For songs on the music server: a cloud; tap it and they download and stay on
- * the phone, shown by a pin. Tap the pin to remove them again (asks first for more
- * than one song). Nothing for songs that are on the phone anyway.
+ * For an album, set of albums, or server playlist: a cloud; tap it to Keep on
+ * this phone (synced with the music server), shown by a pin. Tap the pin to
+ * remove again.
  */
 @Composable
-fun KeepButton(tracks: List<Track>, iconSize: Dp = 18.dp) {
+fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
     val ui = LocalUi.current ?: return
     val server = ui.app.server ?: return
-    val list = tracks.filter { it.onServer }
-    if (list.isEmpty()) return
+    val list = target.tracks.filter { it.onServer }
+    if (list.isEmpty() && target !is KeepTarget.PlaylistTarget) return
     val off = ui.offline
+    val isMarkedKept = when (target) {
+        is KeepTarget.Albums -> target.albumIds.isNotEmpty() && target.albumIds.all { it in off.keptAlbums }
+        is KeepTarget.PlaylistTarget -> server.playlistId(target.playlistId) in off.keptPlaylists
+    }
     val ready = list.count { it.id in off.ready }
-    val pinned = list.count { it.id in off.pinned }
+    val allReady = isMarkedKept && ready == list.size
     var confirm by remember { mutableStateOf(false) }
+
+    fun applyKeep() = when (target) {
+        is KeepTarget.Albums -> {
+            server.keepAlbums(target.albumIds)
+            ui.toast(if (target.albumIds.size == 1) "Keeping album on this phone" else "Keeping ${target.albumIds.size} albums on this phone")
+        }
+        is KeepTarget.PlaylistTarget -> {
+            server.keepPlaylist(target.playlistId)
+            ui.toast("Keeping playlist on this phone")
+        }
+    }
+
+    fun applyUnkeep() = when (target) {
+        is KeepTarget.Albums -> server.unkeepAlbums(target.albumIds)
+        is KeepTarget.PlaylistTarget -> server.unkeepPlaylist(target.playlistId)
+    }
+
     IconButton(
         onClick = {
-            when {
-                pinned < list.size -> keep(ui, list)
-                list.size > 1 -> confirm = true
-                else -> { server.unpin(list.map { it.id }); ui.toast(if (ready == 1) "Removed from phone" else "Download cancelled") }
-            }
+            if (!isMarkedKept) applyKeep()
+            else confirm = true
         },
         modifier = Modifier.size(iconSize + 18.dp),
     ) {
         when {
-            ready == list.size -> Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
-            pinned == list.size -> {
+            allReady -> Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
+            isMarkedKept -> {
                 val current = if (list.any { it.id == off.downloading }) off.progress else 0f
-                val progress = (ready + current) / list.size
+                val progress = if (list.isEmpty()) 1f else (ready + current) / list.size
                 Box(contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(progress = { progress }, Modifier.size(iconSize), strokeWidth = 2.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant)
                 }
@@ -136,10 +172,10 @@ fun KeepButton(tracks: List<Track>, iconSize: Dp = 18.dp) {
         }
     }
     if (confirm) ConfirmDialog(
-        "Remove from phone?", "The ${list.size} songs stay on the music server; they just won't play without it.", "Remove",
+        "Remove from phone?", "The songs stay on the music server; they just won't play without it.", "Remove",
         onDismiss = { confirm = false },
     ) {
-        server.unpin(list.map { it.id })
+        applyUnkeep()
         ui.toast("Removed from phone")
     }
 }
@@ -172,7 +208,13 @@ fun listPadding(horizontal: Int = 0) = PaddingValues(start = horizontal.dp, end 
  * [tracks] also gets the keep-on-phone button when some are on the music server.
  */
 @Composable
-fun PlayButtons(onPlay: () -> Unit, onShuffle: () -> Unit, more: List<Action> = emptyList(), tracks: List<Track> = emptyList()) {
+fun PlayButtons(
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    more: List<Action> = emptyList(),
+    tracks: List<Track> = emptyList(),
+    keepTarget: KeepTarget? = null,
+) {
     val player = LocalPlayer.current
     val current = player?.currentTrackId
     val here = player != null && current != null && tracks.any { it.id == current }
@@ -185,7 +227,7 @@ fun PlayButtons(onPlay: () -> Unit, onShuffle: () -> Unit, more: List<Action> = 
         }
         FilledTonalButton(onClick = onShuffle) { Icon(Icons.Default.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
         Spacer(Modifier.weight(1f))
-        KeepButton(tracks, iconSize = 24.dp)
+        if (keepTarget != null) KeepButton(keepTarget, iconSize = 24.dp)
         if (more.isNotEmpty()) MoreButton(more)
     }
 }
@@ -223,7 +265,9 @@ fun TrackRow(
             Text(t.title, color = color, style = MaterialTheme.typography.bodyLarge, fontWeight = if (playing) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (t.onServer) Box(Modifier.padding(start = 4.dp)) { KeepButton(listOf(t)) }
+        if (t.onServer && LocalUi.current?.offline?.ready?.contains(t.id) == true) {
+            Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.padding(start = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
+        }
         Text(duration(t.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
         MoreButton(actions)
         trailing()

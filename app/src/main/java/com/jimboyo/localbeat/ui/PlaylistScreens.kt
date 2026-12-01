@@ -108,7 +108,7 @@ private fun PlaylistRow(ui: Ui, lib: Library, p: Playlist) {
             )
         }
         val share = if (p.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(p) })
-        MoreButton(menu(queueActions(ui, BrowseTree.PLAYLIST + p.id) { tracks }, share + keepActions(ui) { tracks }))
+        MoreButton(menu(queueActions(ui, BrowseTree.PLAYLIST + p.id) { tracks }, share + keepPlaylistActions(ui, p.id, p.onServer, tracks)))
     }
 }
 
@@ -231,9 +231,10 @@ private fun SharedPlaylistPage(ui: Ui, lib: Library, playlist: Playlist) {
                                 ui.open(Screen.PlaylistPage(s.createPlaylist(playlist.name, playlist.entries)))
                                 ui.toast("Copied: it's yours to change")
                             }
-                        }) + keepActions(ui) { tracks },
+                        }) + keepPlaylistActions(ui, playlist.id, playlist.onServer, tracks),
                     ),
                     tracks = tracks,
+                    keepTarget = if (playlist.onServer) KeepTarget.PlaylistTarget(playlist.id, tracks) else null,
                 )
                 if (tracks.isEmpty()) Text(
                     if (playlist.entries.isEmpty()) "Empty." else "None of its songs can play now: connect to the music server, or keep them on the phone.",
@@ -310,9 +311,10 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                         (if (playlist.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(playlist) })) + listOf(
                             Action("Rename") { renaming = true },
                             Action("Delete") { deleting = true },
-                        ) + keepActions(ui) { tracks },
+                        ) + keepPlaylistActions(ui, playlist.id, playlist.onServer, tracks),
                     ),
                     tracks = tracks,
+                    keepTarget = if (playlist.onServer) KeepTarget.PlaylistTarget(playlist.id, tracks) else null,
                 )
                 if (entries.isEmpty()) Text(
                     "Empty. Use “Add to playlist” on songs, albums or the queue.",

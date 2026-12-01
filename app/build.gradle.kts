@@ -22,8 +22,8 @@ android {
         // Personal app for a Pixel 9; 33 is the first release with READ_MEDIA_AUDIO.
         minSdk = 33
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.9.24"
+        versionCode = 34
+        versionName = "0.9.25"
     }
 
     signingConfigs {
@@ -86,6 +86,8 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
+    // Periodic Wi-Fi background sync for Kept albums & playlists (Connected edition only).
+    "connectedImplementation"("androidx.work:work-runtime-ktx:2.10.1")
 
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.activity:activity-compose:1.13.0")

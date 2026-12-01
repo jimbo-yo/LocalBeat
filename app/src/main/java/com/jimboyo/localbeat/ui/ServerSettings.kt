@@ -142,7 +142,7 @@ fun ServerSection(ui: Ui) {
 private fun KeptOnPhone(ui: Ui) {
     val server = ui.app.server ?: return
     val off by server.offline.collectAsStateWithLifecycle()
-    if (off.pinned.isEmpty()) return
+    if (off.pinned.isEmpty() && off.keptAlbums.isEmpty() && off.keptPlaylists.isEmpty()) return
     var confirm by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -161,7 +161,7 @@ private fun KeptOnPhone(ui: Ui) {
     if (confirm) ConfirmDialog(
         "Remove all from phone?", "The songs stay on the music server; they just won't play without it.", "Remove all",
         onDismiss = { confirm = false },
-    ) { server.unpin(off.pinned) }
+    ) { server.clearAllKept() }
 }
 
 private fun megabytes(bytes: Long): String =

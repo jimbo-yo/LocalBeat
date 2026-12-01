@@ -184,7 +184,9 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
     val top = ui.stack.lastOrNull()
     val savedStates = rememberSaveableStateHolder()
     ui.savedStates = savedStates
-    val hasServerSongs = ui.app.server != null && all.tracks.any { it.onServer }
+    val serverEnabled = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value?.enabled == true
+    val serverStatus = ui.app.server?.status?.collectAsStateWithLifecycle()?.value
+    val hasServerSongs = ui.app.server != null && (serverEnabled || all.tracks.any { it.onServer })
 
     LaunchedEffect(Unit) { ui.app.server?.offline?.collect { ui.offline = it } }
     BackHandler(enabled = ui.stack.isNotEmpty() || ui.dest != Dest.EXPLORE) { ui.back() }
@@ -221,8 +223,13 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
                 when {
                     top == Screen.Settings -> SettingsScreen(ui, all)
                     top == Screen.Equalizer -> EqualizerScreen(ui)
-                    !hasPermission -> Message("LocalBeat needs access to your music files.", "Allow access", onGrant)
+                    !hasPermission && !serverEnabled -> Message("LocalBeat needs access to your music files.", "Allow access", onGrant)
                     library == null -> Unit
+                    all.tracks.isEmpty() && serverEnabled -> {
+                        if (serverStatus !is com.jimboyo.localbeat.server.ServerStatus.Connecting) {
+                            Message("No music found on the music server.", "Refresh") { ui.app.server?.refresh() }
+                        }
+                    }
                     all.tracks.isEmpty() -> Message("No music found in Internal Storage/Music.", "Rescan") { ui.app.library.rescan(); ui.app.server?.refresh() }
                     top is Screen.AlbumPage -> lib.album(top.id)?.let { AlbumPage(ui, lib, it) } ?: Message("This album isn't available right now.", "Back", ui::back)
                     top is Screen.ArtistPage -> lib.artist(top.id)?.let { ArtistPage(ui, lib, it) } ?: Message("This artist isn't available right now.", "Back", ui::back)

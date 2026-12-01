@@ -48,8 +48,12 @@ class LocalBeatApp : Application() {
         settings = Settings(this)
         equalizer = EqualizerStore(this)
 
-        // The server's songs join the library while the server is on.
+        // When the music server is enabled, it is the sole library source (ADR-0002).
         server?.let { s ->
+            library.setServerEnabled(s.settings.value.enabled)
+            CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+                s.settings.collect { library.setServerEnabled(it.enabled) }
+            }
             CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
                 s.tracks.collect { library.setServerTracks(it) }
             }

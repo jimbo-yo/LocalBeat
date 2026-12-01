@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.edit
 import com.jimboyo.localbeat.LocalBeatApp
+import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.LibraryCache
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.playlists.Playlist
@@ -102,29 +103,54 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     private val kick = Channel<Unit>(Channel.CONFLATED)
     private var watchJob: Job? = null
 
-    // Pinned songs: files named by track ID in filesDir/offline (".part" while downloading).
+    // Kept songs: files named by track ID in filesDir/offline (".part" while downloading).
     private val offlineDir = File(app.filesDir, "offline").apply { mkdirs() }
+    private val keptBaseFile = File(app.filesDir, "kept-base.json")
+    private val keptEditsFile = File(app.filesDir, "kept-edits.json")
+    private val revisionsFile = File(app.filesDir, "offline-revisions.json")
+    @Volatile private var supportsKept = false
+    @Volatile private var keptBase = KeptSnapshot()
+    @Volatile private var keptEdits: List<KeptOp> = emptyList()
+    private var legacyPinned: Set<String> = emptySet()
+    private val revisions = HashMap<String, String>()
+    private var sendKeptJob: Job? = null
     private val _offline = MutableStateFlow(OfflineState())
     override val offline: StateFlow<OfflineState> = _offline.asStateFlow()
     private var downloadJob: Job? = null
 
     init {
-        val pinned = LinkedHashSet(prefs.getStringSet("pinned", emptySet()).orEmpty())
-        // Leftovers: half-downloaded files, songs unpinned while the app was stopped.
-        offlineDir.listFiles()?.forEach { if (it.name !in pinned) it.delete() }
-        _offline.value = OfflineState(pinned, pinned.filter { File(offlineDir, it).exists() }.toSet())
+        legacyPinned = LinkedHashSet(prefs.getStringSet("pinned", emptySet()).orEmpty())
+        loadRevisions()
+        restoreKept()
+        // Leftovers: half-downloaded files from an interrupted run.
+        offlineDir.listFiles()?.forEach { if (it.name.endsWith(".part")) it.delete() }
+        val initialPinned = LinkedHashSet(legacyPinned)
+        val initialReady = initialPinned.filter { File(offlineDir, it).exists() }.toSet()
+        val effectiveKept = KeptSync.applyOps(keptBase, keptEdits)
+        _offline.value = OfflineState(
+            pinned = initialPinned,
+            ready = initialReady,
+            keptAlbums = effectiveKept.albums,
+            keptPlaylists = effectiveKept.playlists,
+        )
         countBytes()
 
         val s = _settings.value
+        KeptSyncWorker.schedule(app, s.enabled && s.address.isNotBlank())
         if (s.enabled && s.address.isNotBlank()) {
             api = apiFor(s)
             updateWatch()
             scope.launch {
                 loadSavedCatalogue()
+                recomputeOffline()
                 fetch()
             }
         } else {
-            scope.launch { _tracks.value = pinnedOnly(); restorePlaylists() }
+            scope.launch {
+                _tracks.value = pinnedOnly()
+                restorePlaylists()
+                recomputeOffline()
+            }
         }
 
         // Downloads waiting for Wi-Fi (or for the server) carry on when the network changes.
@@ -188,12 +214,16 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         refreshJob?.cancel()
         sendJob?.cancel()
         sendJob = null
+        sendKeptJob?.cancel()
+        sendKeptJob = null
         madeAs.clear()
         formPost = false
+        supportsKept = false
         gate.reset()
         fetched = false
         lastConnected = null
         _connected.value = false
+        KeptSyncWorker.schedule(app, s.enabled && s.address.isNotBlank())
         if (!s.enabled) {
             // Hide the server's songs, except the ones kept on the phone; keep the saved
             // list for when it's turned back on.
@@ -201,7 +231,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             api = null
             _status.value = ServerStatus.Off
             updateWatch()
-            refreshJob = scope.launch { _tracks.value = pinnedOnly(); restorePlaylists() }
+            refreshJob = scope.launch { _tracks.value = pinnedOnly(); restorePlaylists(); restoreKept(); recomputeOffline() }
             return
         }
         if (s.address.isBlank()) {
@@ -214,8 +244,10 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         refreshJob = scope.launch {
             // Show the last known songs straight away, even if the server can't be reached now.
             if (_tracks.value.isEmpty()) loadSavedCatalogue()
-            // Another server or user: not their playlists.
+            // Another server or user: not their playlists or Kept list.
             restorePlaylists()
+            restoreKept()
+            recomputeOffline()
             fetch()
         }
     }
@@ -452,11 +484,15 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             _tracks.value = tracks
             LibraryCache.write(cacheFile, tracks)
             val supportsFormPost = "formPost" in extensions
+            val hasKept = "localbeatKept" in extensions
             formPost = supportsFormPost
+            supportsKept = hasKept
             prefs.edit {
                 putString("savedFor", key)
                 putString("formPostFor", key)
                 putBoolean("formPost", supportsFormPost)
+                putString("keptExtFor", key)
+                putBoolean("keptExt", hasKept)
             }
             // Playlists: a server without them (or a failure here) keeps the songs working.
             runCatching { a.playlists().mapNotNull { SubsonicApi.toPlaylist(key, a.username, it) } }
@@ -469,7 +505,13 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                     }
                 }
                 .onFailure { Log.w(TAG, "Server playlists: ${it.message}") }
+            // Per-device Kept list (ADR-0002): migrate legacy pins once, flush queued edits, else fetch.
+            if (hasKept && api === a) {
+                migrateLegacyPinsIfNeeded(tracks)
+                syncKeptWithServer(a)
+            }
             if (api !== a) return@withLock
+            recomputeOffline()
             val connectedStatus = ServerStatus.Connected(ping.type, ping.version, tracks.size, extensions)
             lastConnected = connectedStatus
             fetched = true
@@ -479,12 +521,14 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             if (meteredBlock() == null) {
                 gate.connectNow()
                 _connected.value = true
+                if (hasKept) runCatching { reportStatusNow(a) }
             } else {
                 gate.onFailure(SystemClock.elapsedRealtime())
                 setConnected(false)
             }
             startDownloads()
             startSending()
+            startSendingKept()
             Log.i(TAG, "Server: ${ping.type} ${ping.version}, ${albums.size} albums, ${tracks.size} songs, extensions $extensions")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -572,12 +616,236 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     private fun offlineFile(id: String): File? =
         if (id in _offline.value.ready) File(offlineDir, id).takeIf { it.exists() } else null
 
-    // ---- keeping songs on the phone ----
+    // ---- keeping songs on the phone (ADR-0002: per-device Kept albums & playlists) ----
+
+    private fun restoreKept() {
+        val key = serverKey()
+        supportsKept = prefs.getString("keptExtFor", null) == key && prefs.getBoolean("keptExt", false)
+        synchronized(offlineLock) {
+            keptBase = if (prefs.getString("keptFor", null) == key) {
+                runCatching { KeptSync.snapshotFromJson(keptBaseFile.readText()) }.getOrDefault(KeptSnapshot())
+            } else KeptSnapshot()
+            keptEdits = if (prefs.getString("keptEditsFor", null) == key) {
+                runCatching { KeptSync.opsFromJson(keptEditsFile.readText()) }.getOrDefault(emptyList())
+            } else emptyList()
+        }
+    }
+
+    private fun saveKeptBase(snapshot: KeptSnapshot) {
+        runCatching {
+            val tmp = File(keptBaseFile.path + ".tmp")
+            tmp.writeText(KeptSync.snapshotToJson(snapshot))
+            if (!tmp.renameTo(keptBaseFile)) throw IOException("can't replace ${keptBaseFile.name}")
+            prefs.edit { putString("keptFor", serverKey()) }
+        }.onFailure { Log.w(TAG, "Saving Kept snapshot: ${it.message}") }
+    }
+
+    private fun saveKeptEdits(ops: List<KeptOp>) {
+        runCatching {
+            val tmp = File(keptEditsFile.path + ".tmp")
+            tmp.writeText(KeptSync.opsToJson(ops))
+            if (!tmp.renameTo(keptEditsFile)) throw IOException("can't replace ${keptEditsFile.name}")
+            prefs.edit { putString("keptEditsFor", serverKey()) }
+        }.onFailure { Log.w(TAG, "Saving Kept edits: ${it.message}") }
+    }
+
+    private fun loadRevisions() {
+        synchronized(offlineLock) {
+            revisions.clear()
+            if (revisionsFile.exists()) {
+                runCatching { revisions.putAll(KeptSync.revisionsFromJson(revisionsFile.readText())) }
+            }
+        }
+    }
+
+    private fun saveRevisions() {
+        val snapshot = synchronized(offlineLock) { HashMap(revisions) }
+        runCatching {
+            val tmp = File(revisionsFile.path + ".tmp")
+            tmp.writeText(KeptSync.revisionsToJson(snapshot))
+            if (!tmp.renameTo(revisionsFile)) throw IOException("can't replace ${revisionsFile.name}")
+        }.onFailure { Log.w(TAG, "Saving offline revisions: ${it.message}") }
+    }
+
+    private fun migrateLegacyPinsIfNeeded(tracks: List<Track>) {
+        val key = serverKey()
+        if (prefs.getString("keptMigratedFor", null) == key) return
+        val legacy = synchronized(offlineLock) { legacyPinned }
+        if (legacy.isNotEmpty()) {
+            val albums = KeptSync.migrateLegacyPins(legacy, Library(tracks))
+            synchronized(offlineLock) {
+                for (albumId in albums) keptEdits = KeptSync.enqueue(keptEdits, KeptOp.AddAlbum(albumId))
+                saveKeptEdits(keptEdits)
+                legacyPinned = emptySet()
+            }
+            prefs.edit { remove("pinned") }
+            Log.i(TAG, "Migrated ${albums.size} legacy pinned album(s) to server-backed Kept")
+        }
+        prefs.edit { putString("keptMigratedFor", key) }
+    }
+
+    private fun syncKeptWithServer(a: SubsonicApi) {
+        val ops = synchronized(offlineLock) { keptEdits }
+        runCatching {
+            val updated = if (ops.isNotEmpty()) a.updateKept(ops, formPost) else a.kept()
+            synchronized(offlineLock) {
+                if (api === a) {
+                    if (ops.isNotEmpty()) {
+                        keptEdits = keptEdits.drop(ops.size)
+                        saveKeptEdits(keptEdits)
+                    }
+                    keptBase = updated
+                    saveKeptBase(updated)
+                }
+            }
+        }.onFailure { Log.w(TAG, "Syncing Kept list: ${it.message}") }
+    }
+
+    /**
+     * Recomputes the target song set from Kept albums + playlists (and legacy pins
+     * when talking to a server without `localbeatKept`), prunes removed or stale
+     * (re-ripped) files from `offlineDir`, and publishes the updated [OfflineState].
+     */
+    private fun recomputeOffline() {
+        val tracks = _tracks.value
+        val playlists = _playlists.value
+        val effective = synchronized(offlineLock) { KeptSync.applyOps(keptBase, keptEdits) }
+        val lib = Library(tracks)
+        val resolved = KeptSync.resolveTargetTracks(effective, lib, playlists)
+        val target = LinkedHashSet<String>().apply {
+            addAll(resolved)
+            if (!supportsKept) synchronized(offlineLock) { addAll(legacyPinned) }
+        }
+        val tracksById = tracks.associateBy { it.id }
+        var revsChanged = false
+        val ready = HashSet<String>()
+        val downloadingId = _offline.value.downloading
+        if (downloadingId != null && downloadingId !in target) downloadJob?.cancel()
+
+        synchronized(offlineLock) {
+            for (id in target) {
+                val file = File(offlineDir, id)
+                if (!file.exists()) continue
+                val rev = tracksById[id]?.let(KeptSync::trackRevision)
+                val stored = revisions[id]
+                if (rev != null && stored != null && stored != rev) {
+                    // Song was re-ripped or replaced on the server: drop stale audio so it re-downloads.
+                    file.delete()
+                    revisions.remove(id)
+                    revsChanged = true
+                } else {
+                    if (rev != null && stored == null) {
+                        revisions[id] = rev
+                        revsChanged = true
+                    }
+                    ready += id
+                }
+            }
+            // Only prune unreferenced files once we have a catalogue (avoid wiping before startup load).
+            if (tracks.isNotEmpty()) {
+                offlineDir.listFiles()?.forEach { f ->
+                    val name = f.name
+                    if (name.endsWith(".part")) {
+                        val id = name.removeSuffix(".part")
+                        if (id !in target && id != _offline.value.downloading) f.delete()
+                    } else if (name !in target) {
+                        f.delete()
+                        if (revisions.remove(name) != null) revsChanged = true
+                    }
+                }
+            }
+        }
+        if (revsChanged) saveRevisions()
+        val bytes = ready.sumOf { File(offlineDir, it).length() }
+        _offline.update {
+            it.copy(
+                pinned = target,
+                ready = ready,
+                keptAlbums = effective.albums,
+                keptPlaylists = effective.playlists,
+                bytes = bytes,
+            )
+        }
+        if (api == null) _tracks.value = pinnedOnly()
+    }
+
+    private fun enqueueKept(ops: List<KeptOp>) {
+        if (ops.isEmpty()) return
+        synchronized(offlineLock) {
+            for (op in ops) keptEdits = KeptSync.enqueue(keptEdits, op)
+            saveKeptEdits(keptEdits)
+        }
+        recomputeOffline()
+        startSendingKept()
+        startDownloads()
+    }
+
+    override fun keepAlbums(albumIds: Collection<String>) {
+        val ids = albumIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return
+        if (!supportsKept) {
+            val lib = Library(_tracks.value)
+            pin(ids.flatMap { lib.album(it)?.tracks.orEmpty() })
+            return
+        }
+        enqueueKept(ids.map(KeptOp::AddAlbum))
+    }
+
+    override fun unkeepAlbums(albumIds: Collection<String>) {
+        val ids = albumIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return
+        if (!supportsKept) {
+            val lib = Library(_tracks.value)
+            unpin(ids.flatMap { lib.album(it)?.tracks.orEmpty() }.map { it.id })
+            return
+        }
+        enqueueKept(ids.map(KeptOp::RemoveAlbum))
+    }
+
+    override fun keepPlaylist(playlistId: String) {
+        if (playlistId.isBlank()) return
+        val realId = playlistId(playlistId)
+        if (!supportsKept) {
+            val p = _playlists.value.firstOrNull { it.id == realId } ?: return
+            val byId = _tracks.value.associateBy { it.id }
+            pin(p.entries.mapNotNull(byId::get))
+            return
+        }
+        enqueueKept(listOf(KeptOp.AddPlaylist(realId)))
+    }
+
+    override fun unkeepPlaylist(playlistId: String) {
+        if (playlistId.isBlank()) return
+        val realId = playlistId(playlistId)
+        if (!supportsKept) {
+            val p = _playlists.value.firstOrNull { it.id == realId } ?: return
+            unpin(p.entries)
+            return
+        }
+        enqueueKept(listOf(KeptOp.RemovePlaylist(realId)))
+    }
+
+    override fun clearAllKept() {
+        val st = _offline.value
+        val ops = st.keptAlbums.map(KeptOp::RemoveAlbum) + st.keptPlaylists.map(KeptOp::RemovePlaylist)
+        synchronized(offlineLock) {
+            legacyPinned = emptySet()
+            for (op in ops) keptEdits = KeptSync.enqueue(keptEdits, op)
+            saveKeptEdits(keptEdits)
+        }
+        prefs.edit { remove("pinned") }
+        recomputeOffline()
+        startSendingKept()
+    }
 
     override fun pin(tracks: List<Track>) {
         val ids = tracks.filter { it.onServer }.map { it.id }
         if (ids.isEmpty()) return
-        updatePinned { it + ids }
+        synchronized(offlineLock) {
+            legacyPinned = LinkedHashSet(legacyPinned) + ids
+        }
+        prefs.edit { putStringSet("pinned", HashSet(legacyPinned)) }
+        recomputeOffline()
         startDownloads()
     }
 
@@ -585,30 +853,56 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         val ids = trackIds.toSet()
         if (ids.none { it in _offline.value.pinned }) return
         synchronized(offlineLock) {
-            updatePinned { it - ids }
+            legacyPinned = LinkedHashSet(legacyPinned) - ids
         }
-        if (_offline.value.downloading in ids) downloadJob?.cancel()
-        scope.launch {
+        prefs.edit { putStringSet("pinned", HashSet(legacyPinned)) }
+        recomputeOffline()
+        startDownloads()
+    }
+
+    @Synchronized
+    private fun startSendingKept() {
+        if (!supportsKept || keptEdits.isEmpty() || sendKeptJob?.isActive == true) return
+        sendKeptJob = scope.launch { sendKeptEdits() }
+    }
+
+    private fun sendKeptEdits() {
+        val a = api ?: return
+        if (!supportsKept || meteredBlock() != null) return
+        val ops = synchronized(offlineLock) { keptEdits }
+        if (ops.isEmpty()) return
+        try {
+            val updated = a.updateKept(ops, formPost)
             synchronized(offlineLock) {
-                ids.forEach {
-                    if (it !in _offline.value.pinned) {
-                        File(offlineDir, it).delete()
-                        File(offlineDir, "$it.part").delete()
-                    }
-                }
+                if (api !== a) return
+                keptEdits = keptEdits.drop(ops.size)
+                saveKeptEdits(keptEdits)
+                keptBase = updated
+                saveKeptBase(updated)
             }
-            countBytes()
-            if (api == null) _tracks.value = _tracks.value.filter { it.id !in ids }
+            recomputeOffline()
             startDownloads()
+            runCatching { reportStatusNow(a) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Sending Kept changes: ${e.message}; will retry")
         }
     }
 
-    private fun updatePinned(change: (Set<String>) -> Set<String>) {
-        val st = _offline.updateAndGet { s ->
-            val pinned = LinkedHashSet(change(s.pinned))
-            s.copy(pinned = pinned, ready = s.ready.filterTo(HashSet()) { it in pinned })
-        }
-        prefs.edit { putStringSet("pinned", HashSet(st.pinned)) }
+    private fun reportStatusNow(a: SubsonicApi) {
+        if (!supportsKept || meteredBlock() != null) return
+        val st = _offline.value
+        val freeBytes = runCatching { android.os.StatFs(offlineDir.path).availableBytes }.getOrDefault(0L)
+        a.reportDeviceStatus(freeBytes, st.bytes, st.ready.size, st.pinned.size)
+    }
+
+    override suspend fun syncKeptOnce(): Boolean {
+        val a = api ?: return true
+        if (!_settings.value.enabled) return true
+        fetch()
+        if (_status.value !is ServerStatus.Connected) return false
+        runDownloads()
+        if (supportsKept) runCatching { reportStatusNow(a) }
+        return _offline.value.waiting == null
     }
 
     private fun countBytes() = _offline.update { s -> s.copy(bytes = s.ready.sumOf { File(offlineDir, it).length() }) }
@@ -621,22 +915,33 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
 
     /** Downloads pinned songs one at a time until they're all here or something's in the way. */
     private suspend fun runDownloads() = downloadMutex.withLock {
+        var downloadedAny = false
         while (true) {
             val st = _offline.value
             val todo = st.pinned.filter { it !in st.ready }
-            if (todo.isEmpty()) return@withLock setWaiting(null)
+            if (todo.isEmpty()) {
+                setWaiting(null)
+                if (downloadedAny) api?.let { a -> runCatching { reportStatusNow(a) } }
+                return@withLock
+            }
             val a = api ?: return@withLock setWaiting("Turn the music server on to download ${plural(todo.size)}")
             if (meteredBlock() != null) return@withLock setWaiting("Waiting for Wi-Fi to download ${plural(todo.size)}")
             if (!_connected.value) return@withLock setWaiting("Waiting for the music server to download ${plural(todo.size)}")
             val byId = _tracks.value.associateBy { it.id }
             // Not in the server's list (yet, or any more): nothing to fetch for now.
-            val track = todo.firstNotNullOfOrNull(byId::get) ?: return@withLock setWaiting(null)
+            val track = todo.firstNotNullOfOrNull(byId::get) ?: run {
+                setWaiting(null)
+                if (downloadedAny) runCatching { reportStatusNow(a) }
+                return@withLock
+            }
             try {
                 download(a, track)
+                downloadedAny = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Downloading ${track.title}: ${e.message}")
+                if (downloadedAny) runCatching { reportStatusNow(a) }
                 return@withLock setWaiting("Can't reach the music server; ${plural(todo.size)} to download")
             }
         }
@@ -679,11 +984,15 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             val committed = synchronized(offlineLock) {
                 if (t.id !in _offline.value.pinned || !part.renameTo(File(offlineDir, t.id))) false
                 else {
+                    revisions[t.id] = KeptSync.trackRevision(t)
                     _offline.update { it.copy(ready = it.ready + t.id) }
                     true
                 }
             }
-            if (committed) countBytes()
+            if (committed) {
+                saveRevisions()
+                countBytes()
+            }
         } finally {
             c.disconnect()
             part.delete()
@@ -798,6 +1107,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             _connected.value = true
             startDownloads()
             startSending()
+            startSendingKept()
         } else {
             _connected.value = false
             _status.value = ServerStatus.Failed(

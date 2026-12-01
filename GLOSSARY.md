@@ -72,12 +72,8 @@ The transport controls and the playing song. At the top of the screen on the pho
 The user's LocalBeatServer, reached over WireGuard, holding the full library.
 _Avoid_: LocalBeat server, the server, Subsonic server
 
-**Synced**:
-An album copied onto the phone by Studio's Phone page; only Studio adds or removes it.
-_Avoid_: Kept, downloaded
-
 **Kept**:
-A music-server album the phone has downloaded so it plays without the server; the phone can remove it.
+A music-server album or playlist chosen (on the phone or in Studio) to stay downloaded on a device so it plays without the music server.
 _Avoid_: Synced, pinned, offline
 
 **TV app**:
@@ -85,5 +81,5 @@ LocalBeat on a television, streaming from the music server over the home network
 _Avoid_: Firestick app, Fire TV app
 
 **On this phone**:
-Music that plays without the music server: synced albums, kept albums and loose files.
+Music that plays without the music server: kept albums and playlists (or local files in the legacy offline edition).
 _Avoid_: On phone, local music

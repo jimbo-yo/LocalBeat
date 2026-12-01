@@ -119,6 +119,39 @@ internal class SubsonicApi(
         call("deletePlaylist", listOf("id" to id))
     }
 
+    /** This device's Kept albums and playlists (`localbeatKept` extension). */
+    fun kept(): KeptSnapshot = parseKept(call("getKept").optJSONObject("kept"))
+
+    /** Applies item-level Kept edits for this device (`localbeatKept` extension). */
+    fun updateKept(ops: List<KeptOp>, formPost: Boolean): KeptSnapshot {
+        val params = ops.map { it.paramName to it.value }
+        return parseKept(send("updateKept", params, formPost).optJSONObject("kept"))
+    }
+
+    /** Reports this device's storage and Kept download progress (`localbeatKept` extension). */
+    fun reportDeviceStatus(freeBytes: Long, keptBytes: Long, readySongs: Int, totalSongs: Int) {
+        call(
+            "reportDeviceStatus",
+            listOf(
+                "freeBytes" to freeBytes.coerceAtLeast(0).toString(),
+                "keptBytes" to keptBytes.coerceAtLeast(0).toString(),
+                "readySongs" to readySongs.coerceAtLeast(0).toString(),
+                "totalSongs" to totalSongs.coerceAtLeast(0).toString(),
+            ),
+        )
+    }
+
+    private fun parseKept(obj: JSONObject?): KeptSnapshot {
+        if (obj == null) return KeptSnapshot()
+        fun strSet(key: String): Set<String> {
+            val a = obj.optJSONArray(key) ?: return emptySet()
+            return LinkedHashSet<String>().apply {
+                for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }
+        return KeptSnapshot(strSet("albums"), strSet("playlists"))
+    }
+
     /** A quick "are you there?" for watching the connection: short timeouts, true if the server answered OK. */
     fun quickPing(): Boolean {
         val c = open(URL(url("ping")))
