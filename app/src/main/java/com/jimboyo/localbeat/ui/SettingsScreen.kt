@@ -63,14 +63,19 @@ fun SettingsScreen(ui: Ui, lib: Library) {
 
         ServerSection(ui)
 
+        val serverEnabled = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value?.enabled == true
         Section("Library")
         Text(
-            "${plural(lib.tracks.size, "song")}, ${plural(lib.albums.size, "album")}, ${plural(lib.artists.size, "artist")} in Internal Storage/Music.",
+            "${plural(lib.tracks.size, "song")}, ${plural(lib.albums.size, "album")}, ${plural(lib.artists.size, "artist")} " +
+                if (serverEnabled) "on the music server." else "in Internal Storage/Music.",
             Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
         )
-        // Also fetches the music server's albums again (new rips show up).
-        OutlinedButton(onClick = { ui.app.library.rescan(); ui.app.server?.refresh() }, enabled = !scanning, modifier = Modifier.padding(16.dp)) {
-            Text(if (scanning) "Scanning…" else "Rescan library")
+        OutlinedButton(
+            onClick = { if (serverEnabled) ui.app.server?.refresh() else { ui.app.library.rescan(); ui.app.server?.refresh() } },
+            enabled = !scanning,
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Text(if (serverEnabled) "Refresh library" else if (scanning) "Scanning…" else "Rescan library")
         }
 
         Section("About")

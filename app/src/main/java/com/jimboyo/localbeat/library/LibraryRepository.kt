@@ -45,6 +45,8 @@ class LibraryRepository(private val context: Context) {
     /** The phone's own songs (null until loaded) and the music server's (Connected edition). */
     @Volatile private var phoneTracks: List<Track>? = null
     @Volatile private var serverTracks: List<Track> = emptyList()
+    /** When true, the music server is the sole library source and /sdcard/Music/ is ignored (ADR-0002). */
+    @Volatile private var serverEnabled = false
 
     private val _library = MutableStateFlow<Library?>(null)
     /** Everything: the phone's songs and the server's. Null until the first load (from the cache, else a scan) finishes. */
@@ -89,13 +91,18 @@ class LibraryRepository(private val context: Context) {
     fun start() {
         if (started) return
         started = true
+        if (serverEnabled) {
+            publishServerOnly()
+            return
+        }
         scope.launch {
             LibraryCache.read(cacheFile)?.let(::publishCache)
             mutex.withLock {
+                if (serverEnabled) return@withLock
                 scan()
-                if (hasPermission()) {
+                if (!serverEnabled && hasPermission()) {
                     indexMusicFolder()
-                    scan()
+                    if (!serverEnabled) scan()
                 }
             }
         }
@@ -125,6 +132,21 @@ class LibraryRepository(private val context: Context) {
         if (_onPhoneOnly.value || !serverConnected) republish()
     }
 
+    /** The music server was turned on or off (Connected edition). */
+    fun setServerEnabled(enabled: Boolean) {
+        val changed: Boolean
+        synchronized(this) {
+            changed = enabled != serverEnabled
+            serverEnabled = enabled
+            if (enabled) publishServerOnly()
+            else phoneTracks?.let(::publish)
+        }
+        if (changed) {
+            synchronized(this) { _generation.value = _generation.value + 1 }
+            if (!enabled && started) rescan(indexFirst = true)
+        }
+    }
+
     /** The music server connected or disconnected. */
     fun setServerConnected(on: Boolean) {
         if (on == serverConnected) return
@@ -134,20 +156,24 @@ class LibraryRepository(private val context: Context) {
 
     @Synchronized
     private fun republish() {
-        phoneTracks?.let(::publish)
+        if (serverEnabled) publishServerOnly()
+        else phoneTracks?.let(::publish)
         _generation.value = _generation.value + 1
     }
 
     /**
      * Rescans the library. With [indexFirst], first asks Android to index Music/
-     * so files that were just copied over are found too.
+     * so files that were just copied over are found too. No-op when the music
+     * server is enabled (/sdcard/Music/ is ignored).
      */
     fun rescan(indexFirst: Boolean = true) {
         start()
+        if (serverEnabled) return
         scope.launch {
             mutex.withLock {
+                if (serverEnabled) return@withLock
                 if (indexFirst && hasPermission()) indexMusicFolder()
-                scan()
+                if (!serverEnabled) scan()
             }
         }
     }
@@ -180,7 +206,7 @@ class LibraryRepository(private val context: Context) {
                     }
                 }
                 jobs.forEach { it.join() }
-                results.map { it!! }
+                results.filterNotNull()
             }
             publish(tracks)
             LibraryCache.write(cacheFile, tracks)
@@ -199,18 +225,32 @@ class LibraryRepository(private val context: Context) {
     fun setServerTracks(tracks: List<Track>) {
         if (tracks === serverTracks) return
         serverTracks = tracks
-        phoneTracks?.let(::publish)
+        if (serverEnabled) publishServerOnly()
+        else phoneTracks?.let(::publish)
         _generation.value = _generation.value + 1
     }
 
     @Synchronized
     private fun publishCache(phone: List<Track>) {
-        if (phoneTracks == null) publish(phone)
+        if (!serverEnabled && phoneTracks == null) publish(phone)
+    }
+
+    @Synchronized
+    private fun publishServerOnly() {
+        val all = Library(serverTracks)
+        _library.value = all
+        _shown.value =
+            if (serverConnected && !_onPhoneOnly.value) all
+            else Library(all.tracks.filter { it.id in keptIds })
     }
 
     @Synchronized
     private fun publish(phone: List<Track>) {
         phoneTracks = phone
+        if (serverEnabled) {
+            publishServerOnly()
+            return
+        }
         val all = Library(Library.merge(phone, serverTracks), Library.standIns(phone, serverTracks))
         _library.value = all
         _shown.value =
@@ -232,16 +272,26 @@ class LibraryRepository(private val context: Context) {
             "${MediaStore.Audio.Media.DATA} LIKE ?", arrayOf("$musicDir/%"), null,
         )?.use { c ->
             while (c.moveToNext()) {
-                rows += Row(c.getLong(0), c.getString(1), c.getLong(2), c.getLong(3), c.getLong(4), c.getLong(5))
+                val path = c.getString(1) ?: continue
+                // MediaStore can retain stale rows after files are deleted (e.g. via adb).
+                val file = File(path)
+                if (!file.isFile || file.length() == 0L) continue
+                rows += Row(c.getLong(0), path, c.getLong(2), c.getLong(3), c.getLong(4), c.getLong(5))
             }
         }
         return rows
     }
 
-    private fun readTrack(row: Row): Track {
-        val tags = runCatching { readTags(row) }
-            .onFailure { Log.w(TAG, "Can't read tags: ${row.path}", it) }
-            .getOrNull() ?: TrackTags()
+    private fun readTrack(row: Row): Track? {
+        val tags = try {
+            readTags(row)
+        } catch (e: java.io.FileNotFoundException) {
+            Log.i(TAG, "Skipping missing file: ${row.path}")
+            return null
+        } catch (e: Exception) {
+            Log.w(TAG, "Can't read tags: ${row.path}", e)
+            TrackTags()
+        }
         val file = File(row.path)
         return Track(
             id = Track.idForPath(row.path),

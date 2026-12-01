@@ -336,6 +336,9 @@ class Library(
                 return r
             }
             val releases = HashMap<String, Int>().apply { byKey.keys.forEach { put(it, if (it.startsWith("mb:")) 1 else 0) } }
+            val membersByRoot = HashMap<String, MutableList<Track>>(byKey.size).apply {
+                byKey.forEach { (k, v) -> put(k, ArrayList(v)) }
+            }
             val byPlace = HashMap<String, MutableList<String>>()
             for ((key, group) in byKey) {
                 for (place in group.mapNotNull(::placeKey).toSet()) byPlace.getOrPut(place) { ArrayList() } += key
@@ -344,16 +347,16 @@ class Library(
                 val distinct = keys.distinct()
                 if (distinct.size < 2) continue
                 fun dominantArtist(rootKey: String): String {
-                    val members = byKey.entries.filter { root(it.key) == rootKey }.flatMap { it.value }
+                    val members = membersByRoot.getValue(rootKey)
                     return fold(mostCommon(members.map { it.filedUnder }))
                 }
-                fun trackCount(rootKey: String): Int =
-                    byKey.entries.filter { root(it.key) == rootKey }.sumOf { it.value.size }
+                fun trackCount(rootKey: String): Int = membersByRoot.getValue(rootKey).size
                 fun tryMerge(k1: String, k2: String) {
                     val (a, b) = root(k1) to root(k2)
                     if (a == b || releases.getValue(a) + releases.getValue(b) > 1) return
                     parent[b] = a
                     releases[a] = releases.getValue(a) + releases.getValue(b)
+                    membersByRoot.getValue(a).addAll(membersByRoot.remove(b).orEmpty())
                 }
                 // Pass 1: always merge groups in the same folder that share the same artist
                 // (e.g. a bonus track missing the MusicBrainz release ID).

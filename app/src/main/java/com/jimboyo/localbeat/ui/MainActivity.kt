@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
         ui.sharePlaylist = ::share
         hasPermission = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         app.library.start()
-        if (!hasPermission) askPermissions()
+        val serverEnabled = app.server?.settings?.value?.enabled == true
+        if (!hasPermission && !serverEnabled) askPermissions()
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {

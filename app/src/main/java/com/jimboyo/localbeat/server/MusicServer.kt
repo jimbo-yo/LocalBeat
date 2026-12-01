@@ -88,10 +88,14 @@ sealed interface ServerStatus {
  * no Wi-Fi, no WireGuard, no coverage. Track IDs throughout.
  */
 data class OfflineState(
-    /** Songs the user asked to keep, in the order asked. */
+    /** Songs the user asked to keep (resolved from Kept albums & playlists, or legacy pins). */
     val pinned: Set<String> = emptySet(),
-    /** Pinned songs whose file is on the phone. */
+    /** Pinned songs whose up-to-date file is on the phone. */
     val ready: Set<String> = emptySet(),
+    /** Shared album IDs marked Kept for this device (ADR-0002). */
+    val keptAlbums: Set<String> = emptySet(),
+    /** Server playlist IDs marked Kept for this device (ADR-0002). */
+    val keptPlaylists: Set<String> = emptySet(),
     /** The song downloading now, and how far (0–1; an estimate when the server doesn't say the size). */
     val downloading: String? = null,
     val progress: Float = 0f,
@@ -184,10 +188,25 @@ interface MusicServer {
     fun resolve(uri: Uri): Uri
 
     val offline: StateFlow<OfflineState>
-    /** Keeps these songs on the phone (the server's ones; downloaded in the background). */
+    /** Keeps these songs on the phone (legacy fallback when server lacks `localbeatKept`). */
     fun pin(tracks: List<Track>)
-    /** Removes these songs from the phone (or stops downloading them). */
+    /** Removes these songs from the phone (legacy fallback). */
     fun unpin(trackIds: Collection<String>)
+    /** Marks these albums Kept for this device (synced via `localbeatKept`). */
+    fun keepAlbums(albumIds: Collection<String>)
+    /** Unmarks these albums Kept for this device and removes their offline files. */
+    fun unkeepAlbums(albumIds: Collection<String>)
+    /** Marks a server playlist Kept for this device (synced via `localbeatKept`). */
+    fun keepPlaylist(playlistId: String)
+    /** Unmarks a server playlist Kept for this device. */
+    fun unkeepPlaylist(playlistId: String)
+    /** Removes all Kept albums, playlists, and offline files from this device. */
+    fun clearAllKept()
+    /**
+     * Runs one full catalogue + Kept sync + download pass (for WorkManager background
+     * sync on Wi-Fi). Returns true if the sync completed cleanly.
+     */
+    suspend fun syncKeptOnce(): Boolean
     /**
      * Why music can't come from the server right now (on mobile data with it
      * turned off), or null if it can. Checked as each song starts, so a queue

@@ -56,7 +56,7 @@ import com.jimboyo.localbeat.playback.BrowseTree
 internal fun albumActions(ui: Ui, album: Album, withArtist: Boolean = true) = menu(
     queueActions(ui, BrowseTree.ALBUM + album.id) { album.tracks } +
         (if (withArtist) listOf(Action("Go to artist") { ui.open(Screen.ArtistPage(album.artistId)) }) else emptyList()),
-    keepActions(ui) { album.tracks },
+    keepAlbumsActions(ui, listOf(album.id), album.tracks),
 )
 
 /** Actions for a song row: queue it, add it to a playlist, jump to its album or artist; then [extra]. */
@@ -67,7 +67,7 @@ fun trackActions(ui: Ui, lib: Library, t: Track, extra: List<Action> = emptyList
             album?.let { a -> Action("Go to album") { ui.open(Screen.AlbumPage(a.id)) } },
             album?.let { a -> Action("Go to artist") { ui.open(Screen.ArtistPage(a.artistId)) } },
         ),
-        extra + keepActions(ui) { listOf(t) },
+        extra,
     )
 }
 
@@ -177,7 +177,7 @@ private fun ArtistListRows(
                         Text(artist.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${plural(artist.albums.size, "album")} · ${plural(artist.tracks.size, "song")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    MoreButton(menu(queueActions(ui, BrowseTree.ARTIST_ALL + artist.id) { artist.tracks }, keepActions(ui) { artist.tracks }))
+                    MoreButton(menu(queueActions(ui, BrowseTree.ARTIST_ALL + artist.id) { artist.tracks }, keepAlbumsActions(ui, artist.albums.map { it.id }, artist.tracks)))
                 }
             }
         }
@@ -390,9 +390,10 @@ private fun FilteredGroupPage(
                         Action("Add to queue") { ui.player.addTracksToQueue(filteredTracks); ui.toast("Added to queue") },
                         Action("Add to playlist…") { ui.addToPlaylist = filteredTracks },
                     ),
-                    keepActions(ui) { filteredTracks },
+                    keepAlbumsActions(ui, filteredAlbums.map { it.id }, filteredTracks),
                 ),
                 tracks = filteredTracks,
+                keepTarget = KeepTarget.Albums(filteredAlbums.map { it.id }, filteredTracks),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -540,6 +541,7 @@ fun AlbumPage(ui: Ui, lib: Library, album: Album) {
             PlayButtons(
                 onPlay = { ui.player.play(albumId) }, onShuffle = { ui.player.play(albumId, shuffled = true) },
                 more = albumActions(ui, album), tracks = album.tracks,
+                keepTarget = KeepTarget.Albums(listOf(album.id), album.tracks),
             )
         }
         var lastDisc = 0
@@ -585,9 +587,11 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
                     }
                 }
                 val tracks = artist.tracks
+                val albumIds = artist.albums.map { it.id }
                 PlayButtons(
                     onPlay = { ui.player.play(allId) }, onShuffle = { ui.player.play(allId, shuffled = true) },
-                    more = menu(queueActions(ui, allId) { tracks }, keepActions(ui) { tracks }), tracks = tracks,
+                    more = menu(queueActions(ui, allId) { tracks }, keepAlbumsActions(ui, albumIds, tracks)), tracks = tracks,
+                    keepTarget = KeepTarget.Albums(albumIds, tracks),
                 )
             }
         }
