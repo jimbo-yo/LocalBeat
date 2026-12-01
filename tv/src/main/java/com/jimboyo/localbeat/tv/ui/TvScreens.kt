@@ -390,7 +390,7 @@ fun NowPlayingScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(TvColors.navy)
-            .padding(36.dp),
+            .padding(28.dp),
     ) {
         // Left: Now Playing
         Column(
@@ -398,36 +398,36 @@ fun NowPlayingScreen(
             modifier = Modifier
                 .weight(3f)
                 .fillMaxHeight()
-                .padding(end = 36.dp),
+                .padding(end = 32.dp),
         ) {
             CoverBox(
                 cache = coverCache,
                 coverId = song.serverCoverArt,
-                modifier = Modifier.size(240.dp),
+                modifier = Modifier.size(188.dp),
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = song.title,
                 color = TvColors.text,
-                fontSize = 28.sp,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = song.artist,
-                color = TvColors.text,
-                fontSize = 22.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                color = TvColors.text,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = albumLine,
                     color = TvColors.dim,
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -449,7 +449,7 @@ fun NowPlayingScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             // Progress bar
             Box(
                 modifier = Modifier
@@ -465,19 +465,19 @@ fun NowPlayingScreen(
                         .background(TvColors.gold),
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(text = Playing.formatTime(state.positionMs), color = TvColors.dim, fontSize = 15.sp)
-                Text(text = Playing.formatTime(song.durationMs), color = TvColors.dim, fontSize = 15.sp)
+                Text(text = Playing.formatTime(state.positionMs), color = TvColors.dim, fontSize = 14.sp)
+                Text(text = Playing.formatTime(song.durationMs), color = TvColors.dim, fontSize = 14.sp)
             }
             if (state.status == PlaybackStatus.ERROR && !state.error.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(text = state.error, color = TvColors.error, fontSize = 16.sp, maxLines = 2)
+                Spacer(Modifier.height(6.dp))
+                Text(text = state.error, color = TvColors.error, fontSize = 15.sp, maxLines = 2)
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 TvButton(label = "Previous", onClick = onPrevious, minWidth = 116.dp)
                 TvButton(
@@ -488,7 +488,7 @@ fun NowPlayingScreen(
                 )
                 TvButton(label = "Next", onClick = onNext, minWidth = 116.dp)
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

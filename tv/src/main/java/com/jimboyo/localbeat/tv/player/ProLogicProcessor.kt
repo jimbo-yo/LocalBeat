@@ -1,11 +1,13 @@
 package com.jimboyo.localbeat.tv.player
 
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -17,10 +19,22 @@ import kotlin.math.tanh
  *
  * Leaves the source files untouched and operates live in ExoPlayer's audio sink.
  */
-enum class SurroundMode(val label: String, val wetGain: Double, val dryGain: Double) {
-    OFF("Surround: Off", 0.0, 1.0),
-    SUBTLE("Surround: Subtle", 0.26, 0.92),
-    HALL("Surround: Hall", 0.44, 0.86);
+enum class SurroundMode(
+    val label: String,
+    /** Dry front stage Mid (center) gain. */
+    val dryMidGain: Double,
+    /** Dry front stage Side (L-R) gain (>1.0 widens the stage & feeds DPL II rears). */
+    val drySideGain: Double,
+    /** Delayed/diffused DPL II surround matrix gain. */
+    val wetGain: Double,
+    /** Feedback amount in the rear hall diffuser (0 = pure early reflections, >0 = hall tail). */
+    val hallFeedback: Double,
+    /** Fraction of band-limited Mid mixed into the delayed rear hall tank (0 in Subtle). */
+    val hallMidFeed: Double,
+) {
+    OFF("Surround: Off", 1.0, 1.0, 0.0, 0.0, 0.0),
+    SUBTLE("Surround: Subtle", 0.88, 1.35, 0.55, 0.18, 0.0),
+    HALL("Surround: Hall", 0.80, 1.55, 0.85, 0.42, 0.20);
 
     fun next(): SurroundMode = entries[(ordinal + 1) % entries.size]
 
@@ -34,42 +48,55 @@ enum class SurroundMode(val label: String, val wetGain: Double, val dryGain: Dou
  * Pure-Kotlin stereo DSP core for Dolby Pro Logic II rear-ambience matrixing.
  *
  * Signal flow for stereo `(L, R)`:
- * 1. Extract the stereo difference `S = 0.5 * (L - R)` so center-panned lead vocals,
- *    kick drum, and bass stay anchored in the front stage with zero rear echo.
- * 2. Band-limit `S` (2nd-order Butterworth HPF @ 140 Hz, LPF @ 11 kHz) to keep
- *    low bass tight in the fronts/sub and highs smooth in the rears.
- * 3. Derive two decorrelated stereo surround channels `Ls` and `Rs` using distinct
- *    hall delays (~17 ms and ~23 ms) and all-pass phase-shift networks.
- * 4. Matrix `Ls` and `Rs` back into `(Lt, Rt)` with Dolby Pro Logic II directional
+ * 1. Decompose into Mid `M = 0.5 * (L + R)` and Side `S = 0.5 * (L - R)`.
+ * 2. Shape dry front stage (`M * dryMidGain`, `S * drySideGain`) so DPL II Music
+ *    opens up the front width and steers stereo instruments cleanly outward.
+ * 3. Extract band-limited rear feed (`160 Hz - 9 kHz` Butterworth HPF + LPF) from
+ *    full-scale stereo difference `(L - R)` (plus a touch of `M` in Hall mode so even
+ *    narrow mixes bloom into the rear hall).
+ * 4. Feed two decorrelated stereo surround tanks (`Ls` @ 21 ms, `Rs` @ 31 ms) with
+ *    gentle damped feedback and two-stage all-pass phase-shift networks.
+ * 5. Matrix `Ls` and `Rs` back into `(Lt, Rt)` with Dolby Pro Logic II directional
  *    weights (`+0.866 / -0.50` for Left Surround, `-0.50 / +0.866` for Right Surround).
  */
 class ProLogicDsp(sampleRate: Int) {
     private val sr = sampleRate.coerceAtLeast(8_000)
 
-    // Band-pass filters on the stereo difference signal S = 0.5 * (L - R).
-    private val hpf = Biquad.highPass(HPF_HZ, sr)
-    private val lpf = Biquad.lowPass(LPF_HZ, sr)
+    // Band-pass filters on the surround ambience feed.
+    private val hpfL = Biquad.highPass(HPF_HZ, sr)
+    private val lpfL = Biquad.lowPass(LPF_HZ, sr)
+    private val hpfR = Biquad.highPass(HPF_HZ, sr)
+    private val lpfR = Biquad.lowPass(LPF_HZ, sr)
 
-    // Distinct hall delays for Left Surround (~17 ms) and Right Surround (~23 ms).
+    // Distinct hall delay lines for Left Surround (~21 ms) and Right Surround (~31 ms).
     private val delayL = DoubleArray(((sr * DELAY_LS_MS) / 1000.0).toInt().coerceAtLeast(1))
     private val delayR = DoubleArray(((sr * DELAY_RS_MS) / 1000.0).toInt().coerceAtLeast(1))
     private var idxL = 0
     private var idxR = 0
 
-    // Two-stage all-pass networks with different pole frequencies to decorrelate
-    // Ls and Rs and introduce ~90° phase shift relative to the dry front signal.
+    // One-pole low-pass damping inside the hall feedback loop (~4.5 kHz) so tails sound warm.
+    private val dampAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 4_500.0 / sr)).coerceIn(0.05, 0.95)
+    private var dampL = 0.0
+    private var dampR = 0.0
+
+    // Two-stage all-pass networks with different poles to decorrelate Ls and Rs
+    // and introduce ~90° phase shift relative to the dry front signal.
     private val apL1 = AllPass(0.62)
     private val apL2 = AllPass(-0.48)
     private val apR1 = AllPass(-0.58)
     private val apR2 = AllPass(0.51)
 
     fun reset() {
-        hpf.reset()
-        lpf.reset()
+        hpfL.reset()
+        lpfL.reset()
+        hpfR.reset()
+        lpfR.reset()
         delayL.fill(0.0)
         delayR.fill(0.0)
         idxL = 0
         idxR = 0
+        dampL = 0.0
+        dampR = 0.0
         apL1.reset()
         apL2.reset()
         apR1.reset()
@@ -86,15 +113,28 @@ class ProLogicDsp(sampleRate: Int) {
             return
         }
 
-        // Pure stereo difference: zero bleed from dead-center mono vocals/bass.
-        val side = lpf.process(hpf.process(0.5 * (l - r)))
+        val mid = 0.5 * (l + r)
+        val side = 0.5 * (l - r)
+
+        // Dry front stage with gentle Mid/Side widening.
+        val dryM = mid * mode.dryMidGain
+        val dryS = side * mode.drySideGain
+        val dryL = dryM + dryS
+        val dryR = dryM - dryS
+
+        // Full-scale stereo difference (L - R = 2 * side) keeps Subtle 100% free of
+        // centered-vocal bleed; Hall adds a small band-limited Mid feed for true hall bloom.
+        val feedL = lpfL.process(hpfL.process((l - r) + mid * mode.hallMidFeed))
+        val feedR = lpfR.process(hpfR.process((r - l) + mid * mode.hallMidFeed))
 
         val delayedL = delayL[idxL]
-        delayL[idxL] = side
+        dampL += dampAlpha * (delayedL - dampL)
+        delayL[idxL] = feedL + dampL * mode.hallFeedback
         idxL = if (idxL + 1 == delayL.size) 0 else idxL + 1
 
         val delayedR = delayR[idxR]
-        delayR[idxR] = -side
+        dampR += dampAlpha * (delayedR - dampR)
+        delayR[idxR] = feedR + dampR * mode.hallFeedback
         idxR = if (idxR + 1 == delayR.size) 0 else idxR + 1
 
         val ls = apL2.process(apL1.process(delayedL))
@@ -106,18 +146,16 @@ class ProLogicDsp(sampleRate: Int) {
         val wetL = DPL2_MAJOR * ls - DPL2_MINOR * rs
         val wetR = -DPL2_MINOR * ls + DPL2_MAJOR * rs
 
-        val dry = mode.dryGain
-        val wet = mode.wetGain
-        out[0] = softLimit(l * dry + wetL * wet)
-        out[1] = softLimit(r * dry + wetR * wet)
+        out[0] = softLimit(dryL + wetL * mode.wetGain)
+        out[1] = softLimit(dryR + wetR * mode.wetGain)
     }
 
     private fun softLimit(x: Double): Double {
-        // Transparent below ±0.92; smooth knee above so hot CD masters never hard-clip.
-        val a = kotlin.math.abs(x)
-        if (a <= 0.92) return x
+        // Transparent below ±0.90; smooth knee above so hot CD masters never hard-clip.
+        val a = abs(x)
+        if (a <= 0.90) return x
         val sign = if (x < 0.0) -1.0 else 1.0
-        return sign * (0.92 + 0.08 * tanh((a - 0.92) / 0.08))
+        return sign * (0.90 + 0.10 * tanh((a - 0.90) / 0.10))
     }
 
     private class AllPass(private val g: Double) {
@@ -186,10 +224,10 @@ class ProLogicDsp(sampleRate: Int) {
     }
 
     companion object {
-        const val HPF_HZ = 140.0
-        const val LPF_HZ = 11_000.0
-        const val DELAY_LS_MS = 17.0
-        const val DELAY_RS_MS = 23.0
+        const val HPF_HZ = 160.0
+        const val LPF_HZ = 9_000.0
+        const val DELAY_LS_MS = 21.0
+        const val DELAY_RS_MS = 31.0
         private const val DPL2_MAJOR = 0.8660254037844386 // cos(30°)
         private const val DPL2_MINOR = 0.5                // sin(30°)
     }
@@ -209,9 +247,11 @@ class ProLogicProcessor(private val mode: () -> SurroundMode) : BaseAudioProcess
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
+        Log.i(TAG, "ProLogic configured: ${inputAudioFormat.sampleRate} Hz, ${inputAudioFormat.channelCount} ch, enc=${inputAudioFormat.encoding}")
         return inputAudioFormat
     }
 
+    @Deprecated("Overrides deprecated BaseAudioProcessor.onFlush")
     override fun onFlush() {
         dsp = if (inputAudioFormat.channelCount == 2 && inputAudioFormat.sampleRate > 0) {
             ProLogicDsp(inputAudioFormat.sampleRate)
@@ -235,6 +275,7 @@ class ProLogicProcessor(private val mode: () -> SurroundMode) : BaseAudioProcess
 
         if (cur == SurroundMode.OFF || processor == null) {
             if (lastMode != SurroundMode.OFF) {
+                Log.i(TAG, "ProLogic -> OFF")
                 processor?.reset()
                 lastMode = SurroundMode.OFF
             }
@@ -242,10 +283,11 @@ class ProLogicProcessor(private val mode: () -> SurroundMode) : BaseAudioProcess
             out.flip()
             return
         }
-        if (lastMode == SurroundMode.OFF) {
-            processor.reset()
+        if (cur != lastMode) {
+            Log.i(TAG, "ProLogic -> $cur")
+            if (lastMode == SurroundMode.OFF) processor.reset()
+            lastMode = cur
         }
-        lastMode = cur
 
         val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         if (isFloat) {
@@ -266,5 +308,9 @@ class ProLogicProcessor(private val mode: () -> SurroundMode) : BaseAudioProcess
             }
         }
         out.flip()
+    }
+
+    private companion object {
+        const val TAG = "LocalBeatTv"
     }
 }

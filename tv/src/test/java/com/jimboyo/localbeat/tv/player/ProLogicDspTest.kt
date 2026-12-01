@@ -20,14 +20,14 @@ class ProLogicDspTest {
     }
 
     @Test
-    fun monoCenterSignalHasZeroSurroundBleed() {
+    fun monoCenterSignalHasZeroSurroundBleedInSubtle() {
         val sr = 44_100
         val dsp = ProLogicDsp(sr)
         val out = DoubleArray(2)
         for (n in 0 until 4_000) {
             val s = 0.6 * sin(2.0 * PI * 440.0 * n / sr)
-            dsp.processFrame(s, s, SurroundMode.HALL, out)
-            assertEquals("Centered vocal/bass must stay mono (no rear echo)", out[0], out[1], 1e-12)
+            dsp.processFrame(s, s, SurroundMode.SUBTLE, out)
+            assertEquals("Centered vocal/bass must stay mono in Subtle mode", out[0], out[1], 1e-12)
         }
     }
 
@@ -36,19 +36,19 @@ class ProLogicDspTest {
         val sr = 48_000
         val dsp = ProLogicDsp(sr)
         val out = DoubleArray(2)
-        // Feed a 5 ms burst of pure stereo difference (1 kHz) then silence for 40 ms.
+        // Feed a 5 ms burst of pure stereo difference (1 kHz) then silence for 60 ms.
         val burstLen = (sr * 0.005).toInt()
-        val total = (sr * 0.045).toInt()
+        val total = (sr * 0.065).toInt()
         var lateEnergy = 0.0
         for (n in 0 until total) {
             val x = if (n < burstLen) 0.5 * sin(2.0 * PI * 1_000.0 * n / sr) else 0.0
             dsp.processFrame(x, -x, SurroundMode.HALL, out)
-            // After 16 ms, dry input is 0, so any energy is the delayed DPL II rear matrix.
-            if (n >= (sr * 0.016).toInt()) {
+            // After 20 ms, dry input is 0, so any energy is the delayed DPL II rear matrix.
+            if (n >= (sr * 0.020).toInt()) {
                 lateEnergy += out[0] * out[0] + out[1] * out[1]
             }
         }
-        assertTrue("Expected delayed DPL II surround tail, got energy=$lateEnergy", lateEnergy > 0.5)
+        assertTrue("Expected delayed DPL II surround tail, got energy=$lateEnergy", lateEnergy > 1.0)
     }
 
     @Test
@@ -62,11 +62,11 @@ class ProLogicDspTest {
             var sumSq = 0.0
             var count = 0
             for (n in 0 until total) {
-                val x = 0.5 * sin(2.0 * PI * freqHz * n / sr)
-                dsp.processFrame(x, -x, SurroundMode.HALL, out)
-                // Subtract the dry component to isolate the wet surround matrix.
-                val wetL = out[0] - x * SurroundMode.HALL.dryGain
-                val wetR = out[1] - (-x) * SurroundMode.HALL.dryGain
+                val x = 0.4 * sin(2.0 * PI * freqHz * n / sr)
+                dsp.processFrame(x, -x, SurroundMode.SUBTLE, out)
+                // Subtract the dry component (pure side: dryL = x * drySideGain) to isolate wet.
+                val wetL = out[0] - x * SurroundMode.SUBTLE.drySideGain
+                val wetR = out[1] - (-x) * SurroundMode.SUBTLE.drySideGain
                 if (n >= measureFrom) {
                     sumSq += wetL * wetL + wetR * wetR
                     count++
