@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -38,6 +39,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Track
+import com.jimboyo.localbeat.tv.R
 import com.jimboyo.localbeat.tv.core.Playing
 import com.jimboyo.localbeat.tv.player.PlaybackStatus
 import com.jimboyo.localbeat.tv.player.PlayerState
@@ -272,6 +275,47 @@ fun ExplorePage(
                 minWidth = 180.dp,
             )
         }
+    }
+}
+
+@Composable
+fun LoadingScreen(message: String) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.navy),
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher),
+            contentDescription = "LocalBeat",
+            modifier = Modifier
+                .size(144.dp)
+                .clip(RoundedCornerShape(28.dp)),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "LocalBeat",
+            color = TvColors.text,
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(20.dp))
+        LinearProgressIndicator(
+            color = TvColors.gold,
+            trackColor = TvColors.navyLight,
+            modifier = Modifier
+                .width(260.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = message,
+            color = TvColors.dim,
+            fontSize = 18.sp,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package com.jimboyo.localbeat.tv.core
 
+import com.jimboyo.localbeat.library.Library
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,5 +81,36 @@ class TvCoreTest {
         assertEquals("0:00", Playing.formatTime(0))
         assertEquals("3:05", Playing.formatTime(185_000))
         assertEquals("1:02:03", Playing.formatTime(3_723_000))
+    }
+
+    @Test
+    fun playlistParsingAndSearchWork() {
+        val sub = TvSubsonic("192.168.50.143:4533", "james", "secret")
+        val tracks = TvSubsonic.toTracks(
+            serverKey = sub.serverKey,
+            albums = listOf(JSONObject("""{"id":"a1","artist":"Hole","year":1994}""")),
+            songs = listOf(
+                JSONObject("""{"id":"s1","albumId":"a1","title":"Violet","artist":"Hole","album":"Live Through This","duration":204,"suffix":"flac"}"""),
+                JSONObject("""{"id":"s2","albumId":"a1","title":"Miss World","artist":"Hole","album":"Live Through This","duration":180,"suffix":"flac"}"""),
+            ),
+        )
+        val lib = Library(tracks)
+        val pl = TvSubsonic.toPlaylist(
+            serverKey = sub.serverKey,
+            username = "james",
+            p = JSONObject("""{"id":"p1","name":"90s Rock","owner":"james","comment":"Loud guitars","entry":[{"id":"s1"},{"id":"s2"}]}"""),
+        )
+        assertNotNull(pl)
+        assertEquals("90s Rock", pl!!.name)
+        assertFalse(pl.readOnly)
+        assertEquals(2, pl.trackIds.size)
+
+        val res = TvSearch.run("hole violet", lib, listOf(pl))
+        assertEquals(1, res.tracks.size)
+        assertEquals("Violet", res.tracks[0].title)
+
+        val plRes = TvSearch.run("90s", lib, listOf(pl))
+        assertEquals(1, plRes.playlists.size)
+        assertEquals("90s Rock", plRes.playlists[0].name)
     }
 }

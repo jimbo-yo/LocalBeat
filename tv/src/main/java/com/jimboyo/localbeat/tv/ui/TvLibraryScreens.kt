@@ -471,7 +471,7 @@ private fun AlbumDetailView(
         // Left: Album cover, metadata, Play / Shuffle
         Column(
             modifier = Modifier
-                .width(280.dp)
+                .width(300.dp)
                 .fillMaxHeight()
                 .padding(end = 28.dp),
         ) {
@@ -479,13 +479,13 @@ private fun AlbumDetailView(
                 cache = coverCache,
                 coverId = coverId,
                 size = 600,
-                modifier = Modifier.size(220.dp),
+                modifier = Modifier.size(170.dp),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = album.title,
                 color = TvColors.text,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

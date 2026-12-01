@@ -15,6 +15,15 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
+data class TvPlaylist(
+    val id: String,
+    val name: String,
+    val owner: String,
+    val readOnly: Boolean,
+    val comment: String,
+    val trackIds: List<String>,
+)
+
 /**
  * OpenSubsonic client for the TV app.
  *
@@ -86,6 +95,19 @@ class TvSubsonic(
             listOf("songCount" to PAGE.toString(), "songOffset" to offset.toString())
         }
         return toTracks(serverKey, albums, songs)
+    }
+
+    /** Fetches all visible server playlists with their song lists (view/play only on TV v1). */
+    fun playlists(): List<TvPlaylist> {
+        val list = call("getPlaylists").optJSONObject("playlists")?.optJSONArray("playlist") ?: return emptyList()
+        val out = ArrayList<TvPlaylist>(list.length())
+        for (i in 0 until list.length()) {
+            val summary = list.optJSONObject(i) ?: continue
+            val id = summary.optString("id").ifEmpty { continue }
+            val detail = runCatching { call("getPlaylist", listOf("id" to id)).optJSONObject("playlist") }.getOrNull()
+            toPlaylist(serverKey, username, detail ?: summary)?.let { out += it }
+        }
+        return out
     }
 
     private fun paged(
@@ -208,6 +230,28 @@ class TvSubsonic(
                     cdRip = suffix.equals("flac", ignoreCase = true),
                 )
             }
+        }
+
+        fun toPlaylist(serverKey: String, username: String, p: JSONObject): TvPlaylist? {
+            val id = p.optString("id").ifEmpty { return null }
+            val entries = p.optJSONArray("entry")
+            val owner = p.optString("owner")
+            val readOnly = if (p.has("readonly")) p.optBoolean("readonly") else owner.isNotEmpty() && owner != username
+            val ids = if (entries != null) {
+                (0 until entries.length()).mapNotNull { i ->
+                    entries.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { trackId(serverKey, it) }
+                }
+            } else {
+                emptyList()
+            }
+            return TvPlaylist(
+                id = id,
+                name = p.optString("name").ifBlank { "Playlist" },
+                owner = owner,
+                readOnly = readOnly,
+                comment = p.optString("comment"),
+                trackIds = ids,
+            )
         }
 
         /** API-25-safe ISO-8601 UTC timestamp parser ("2026-11-08T21:37:01.123Z" -> epoch seconds). */

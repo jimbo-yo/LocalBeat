@@ -24,7 +24,9 @@ import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.tv.core.LanAddress
 import com.jimboyo.localbeat.tv.core.Playing
+import com.jimboyo.localbeat.tv.core.TvPlaylist
 import com.jimboyo.localbeat.tv.core.TvQueueStore
+import com.jimboyo.localbeat.tv.core.TvSearchIndex
 import com.jimboyo.localbeat.tv.core.TvSubsonic
 import com.jimboyo.localbeat.tv.player.TvPlayer
 import com.jimboyo.localbeat.tv.ui.CoverArtCache
@@ -33,11 +35,13 @@ import com.jimboyo.localbeat.tv.ui.ExplorePage
 import com.jimboyo.localbeat.tv.ui.LibraryPage
 import com.jimboyo.localbeat.tv.ui.LibraryRoute
 import com.jimboyo.localbeat.tv.ui.LibraryTab
+import com.jimboyo.localbeat.tv.ui.LoadingScreen
 import com.jimboyo.localbeat.tv.ui.LocalBeatTvTheme
-import com.jimboyo.localbeat.tv.ui.NotYetPage
 import com.jimboyo.localbeat.tv.ui.NowPlayingScreen
 import com.jimboyo.localbeat.tv.ui.PlayerStrip
+import com.jimboyo.localbeat.tv.ui.PlaylistsPage
 import com.jimboyo.localbeat.tv.ui.Rail
+import com.jimboyo.localbeat.tv.ui.SearchPage
 import com.jimboyo.localbeat.tv.ui.SetupScreen
 import com.jimboyo.localbeat.tv.ui.TvColors
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +60,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private var session by mutableStateOf<ReadySession?>(null)
+    private var searchIndex by mutableStateOf<TvSearchIndex?>(null)
     private var loadingMessage by mutableStateOf<String?>(null)
     private var setupError by mutableStateOf<String?>(null)
     private var setupBusy by mutableStateOf(false)
@@ -63,6 +68,10 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf(EntryPoint.EXPLORE)
     private var libraryTab by mutableStateOf(LibraryTab.ALBUMS)
     private var libraryStack by mutableStateOf<List<LibraryRoute>>(listOf(LibraryRoute.Home))
+    private var playlists by mutableStateOf<List<TvPlaylist>>(emptyList())
+    private var selectedPlaylistId by mutableStateOf<String?>(null)
+    private var playlistsRefreshing by mutableStateOf(false)
+    private var searchQuery by mutableStateOf("")
     private var nowPlaying by mutableStateOf(false)
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
@@ -79,6 +88,9 @@ class MainActivity : ComponentActivity() {
                         showSetup && session != null -> showSetup = false
                         page == EntryPoint.LIBRARY && libraryStack.size > 1 -> {
                             libraryStack = libraryStack.dropLast(1)
+                        }
+                        page == EntryPoint.PLAYLISTS && selectedPlaylistId != null -> {
+                            selectedPlaylistId = null
                         }
                         else -> {
                             isEnabled = false
@@ -119,18 +131,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     cur == null -> {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(TvColors.navy),
-                        ) {
-                            Text(
-                                text = loading ?: "Loading the library…",
-                                color = TvColors.text,
-                                fontSize = 22.sp,
-                            )
-                        }
+                        LoadingScreen(message = loading ?: "Loading your library…")
                     }
 
                     nowPlaying -> {
@@ -165,6 +166,8 @@ class MainActivity : ComponentActivity() {
                                     onSelect = { selected ->
                                         if (selected == EntryPoint.LIBRARY && page == EntryPoint.LIBRARY) {
                                             libraryStack = listOf(LibraryRoute.Home)
+                                        } else if (selected == EntryPoint.PLAYLISTS && page == EntryPoint.PLAYLISTS) {
+                                            selectedPlaylistId = null
                                         }
                                         page = selected
                                     },
@@ -191,7 +194,37 @@ class MainActivity : ComponentActivity() {
                                             onPlayTracks = { tracks, idx -> playAndOpen(cur, tracks, idx) },
                                         )
 
-                                        else -> NotYetPage(page.label)
+                                        EntryPoint.PLAYLISTS -> PlaylistsPage(
+                                            playlists = playlists,
+                                            library = cur.library,
+                                            coverCache = cur.covers,
+                                            selectedPlaylistId = selectedPlaylistId,
+                                            refreshing = playlistsRefreshing,
+                                            onSelectPlaylist = { selectedPlaylistId = it },
+                                            onRefresh = { refreshPlaylists(cur.subsonic) },
+                                            onPlayTracks = { tracks, idx -> playAndOpen(cur, tracks, idx) },
+                                        )
+
+                                        EntryPoint.SEARCH -> SearchPage(
+                                            query = searchQuery,
+                                            searchIndex = searchIndex,
+                                            playlists = playlists,
+                                            coverCache = cur.covers,
+                                            onQueryChange = { searchQuery = it },
+                                            onOpenAlbum = { album ->
+                                                libraryStack = listOf(LibraryRoute.Home, LibraryRoute.AlbumDetail(album.id))
+                                                page = EntryPoint.LIBRARY
+                                            },
+                                            onOpenArtist = { artist ->
+                                                libraryStack = listOf(LibraryRoute.Home, LibraryRoute.ArtistDetail(artist.id))
+                                                page = EntryPoint.LIBRARY
+                                            },
+                                            onOpenPlaylist = { pl ->
+                                                selectedPlaylistId = pl.id
+                                                page = EntryPoint.PLAYLISTS
+                                            },
+                                            onPlayTracks = { tracks, idx -> playAndOpen(cur, tracks, idx) },
+                                        )
                                     }
                                 }
                             }
@@ -296,15 +329,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshPlaylists(subsonic: TvSubsonic) {
+        playlistsRefreshing = true
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { subsonic.playlists() }.getOrNull()
+            }
+            if (loaded != null) playlists = loaded
+            playlistsRefreshing = false
+        }
+    }
+
     private fun connectAndLoad(server: String, user: String, secret: String) {
         setupBusy = true
         setupError = null
-        loadingMessage = "Loading the library…"
+        loadingMessage = "Connecting to music server…"
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val sub = TvSubsonic(server, user.trim(), secret.trim())
                     val tracks = sub.tracks()
+                    withContext(Dispatchers.Main) {
+                        loadingMessage = "Organising ${tracks.size} songs…"
+                    }
                     sub to Library(tracks)
                 }
             }
@@ -332,10 +379,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                playlists = emptyList()
+                selectedPlaylistId = null
+                searchIndex = null
                 session = ReadySession(sub, library, player, CoverArtCache(sub))
                 showSetup = false
                 setupBusy = false
                 loadingMessage = null
+
+                // Build search index and fetch playlists in the background so startup stays fast.
+                lifecycleScope.launch {
+                    searchIndex = withContext(Dispatchers.Default) { TvSearchIndex(library) }
+                }
+                refreshPlaylists(sub)
             }.onFailure { e ->
                 setupBusy = false
                 loadingMessage = null

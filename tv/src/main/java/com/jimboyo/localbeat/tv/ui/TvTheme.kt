@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ fun TvButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .widthIn(min = minWidth)
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(if (focused) TvColors.gold else TvColors.navyLight)
             .border(
@@ -74,13 +76,15 @@ fun TvButton(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
     ) {
         Text(
             text = label,
             color = if (focused) TvColors.navy else TvColors.text,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
