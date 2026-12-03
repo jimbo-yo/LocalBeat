@@ -1,5 +1,7 @@
 package com.jimboyo.localbeat.tv.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,10 +35,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -96,10 +100,17 @@ fun PlayerStrip(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(84.dp)
-            .background(TvColors.navyLight),
+            .height(60.dp)
+            .background(Color(0xE60B1017)),
     ) {
         if (song == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0x28FFFFFF)),
+            )
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
@@ -109,7 +120,7 @@ fun PlayerStrip(
                 Text(
                     text = "Nothing playing",
                     color = TvColors.dim,
-                    fontSize = 18.sp,
+                    fontSize = 14.sp,
                 )
             }
         } else {
@@ -119,61 +130,13 @@ fun PlayerStrip(
                 PlaybackStatus.LOADING -> "Loading…"
                 else -> "Play"
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp),
-            ) {
-                var songFocused by remember { mutableStateOf(false) }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(
-                            width = 2.dp,
-                            color = if (songFocused) TvColors.gold else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .onFocusChanged { songFocused = it.isFocused }
-                        .clickable(onClick = onOpenNowPlaying)
-                        .padding(6.dp),
-                ) {
-                    CoverBox(
-                        cache = coverCache,
-                        coverId = song.serverCoverArt,
-                        modifier = Modifier.size(56.dp),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            color = TvColors.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = song.artist,
-                            color = TvColors.dim,
-                            fontSize = 16.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(16.dp))
-                TvButton(label = playLabel, onClick = onPlayPause, minWidth = 140.dp)
-            }
-            // Thin progress bar along the bottom edge of the strip.
+            // Thin progress bar along the top edge of the bottom Now Playing bar.
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .background(TvColors.navy),
+                    .height(3.dp)
+                    .background(Color(0x33FFFFFF)),
             ) {
                 Box(
                     modifier = Modifier
@@ -182,100 +145,159 @@ fun PlayerStrip(
                         .background(TvColors.gold),
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun Rail(
-    current: EntryPoint,
-    onSelect: (EntryPoint) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .width(196.dp)
-            .fillMaxHeight()
-            .background(TvColors.navy)
-            .padding(top = 24.dp, start = 16.dp, end = 16.dp),
-    ) {
-        EntryPoint.entries.forEach { entry ->
-            var focused by remember { mutableStateOf(false) }
-            val selected = entry == current
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (focused) TvColors.gold else Color.Transparent)
-                    .onFocusChanged { focused = it.isFocused }
-                    .clickable { onSelect(entry) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .fillMaxSize()
+                    .padding(top = 3.dp, start = 28.dp, end = 28.dp),
             ) {
-                Text(
-                    text = entry.label,
-                    color = when {
-                        focused -> TvColors.navy
-                        selected -> TvColors.gold
-                        else -> TvColors.text
-                    },
-                    fontSize = 20.sp,
-                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Normal,
-                )
+                var songFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(
+                            width = 2.dp,
+                            color = if (songFocused) TvColors.gold else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .onFocusChanged { songFocused = it.isFocused }
+                        .clickable(onClick = onOpenNowPlaying)
+                        .padding(4.dp),
+                ) {
+                    CoverBox(
+                        cache = coverCache,
+                        coverId = song.serverCoverArt,
+                        modifier = Modifier.size(42.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song.title,
+                            color = TvColors.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = song.artist,
+                            color = TvColors.dim,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                TvButton(label = playLabel, onClick = onPlayPause, minWidth = 104.dp)
             }
         }
     }
 }
 
 @Composable
-fun ExplorePage(
-    library: Library,
-    onShuffleAll: () -> Unit,
-    onRandomAlbum: () -> Unit,
-    onOpenSettings: () -> Unit,
+fun BlurredBackdrop(
+    cache: CoverArtCache,
+    coverId: String,
+    modifier: Modifier = Modifier,
 ) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { firstFocus.requestFocus() }
+    val blurred = rememberBlurredCoverBitmap(cache, coverId)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TvColors.navy),
+    ) {
+        Crossfade(
+            targetState = blurred,
+            animationSpec = tween(durationMillis = 450),
+            label = "backdrop",
+            modifier = Modifier.fillMaxSize(),
+        ) { bmp ->
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.55f),
+                )
+            }
+        }
+        // Dark vertical scrim so white/gold text stays crisp on any album cover.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x880B1017),
+                            Color(0xAA0B1017),
+                            Color(0xDD0B1017),
+                        ),
+                    ),
+                ),
+        )
     }
+}
+
+@Composable
+fun TopNavBar(
+    current: EntryPoint,
+    onSelect: (EntryPoint) -> Unit,
+) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp, vertical = 32.dp),
+            .fillMaxWidth()
+            .background(Color(0xE00B1017)),
     ) {
-        Text(
-            text = "Explore",
-            color = TvColors.gold,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "${library.albums.size} albums · ${library.tracks.size} songs",
-            color = TvColors.dim,
-            fontSize = 18.sp,
-        )
-        Spacer(Modifier.height(28.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            TvButton(
-                label = "Random album",
-                onClick = onRandomAlbum,
-                minWidth = 200.dp,
-                modifier = Modifier.focusRequester(firstFocus),
-            )
-            TvButton(
-                label = "Shuffle all",
-                onClick = onShuffleAll,
-                minWidth = 200.dp,
-            )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .padding(horizontal = 24.dp),
+        ) {
+            EntryPoint.entries.forEach { entry ->
+                var focused by remember { mutableStateOf(false) }
+                val selected = entry == current
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            when {
+                                focused -> TvColors.gold
+                                selected -> Color(0x28F2B33D)
+                                else -> Color.Transparent
+                            },
+                        )
+                        .onFocusChanged { focused = it.isFocused }
+                        .clickable { onSelect(entry) }
+                        .padding(horizontal = 18.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = entry.label,
+                        color = when {
+                            focused -> TvColors.navy
+                            selected -> TvColors.gold
+                            else -> TvColors.text
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
         }
-        Spacer(Modifier.weight(1f))
-        Row {
-            TvButton(
-                label = "Server settings",
-                onClick = onOpenSettings,
-                minWidth = 180.dp,
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0x28FFFFFF)),
+        )
     }
 }
 
@@ -389,7 +411,6 @@ fun NowPlayingScreen(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(TvColors.navy)
             .padding(28.dp),
     ) {
         // Left: Now Playing

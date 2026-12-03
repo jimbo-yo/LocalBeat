@@ -60,9 +60,9 @@ class Album(
     /** Most recent time any of the album's files was added to the phone. */
     val dateAdded: Long get() = tracks.maxOf { it.dateAdded }
     /** Every genre any of its songs is tagged with. */
-    val genres: List<String> get() = tracks.flatMap { splitGenres(it.genre) }.distinctBy(::fold)
+    val genres: List<String> by lazy { tracks.flatMap { splitGenres(it.genre) }.distinctBy(::fold) }
     /** Every mood any of its songs is tagged with. */
-    val moods: List<String> get() = tracks.flatMap { splitGenres(it.mood) }.distinctBy(::fold)
+    val moods: List<String> by lazy { tracks.flatMap { splitGenres(it.mood) }.distinctBy(::fold) }
     /** The decade (e.g. 1980), or 0 if no year tag. */
     val decade: Int get() = if (year > 0) year / 10 * 10 else 0
     val decadeId: String? get() = if (decade > 0) "d$decade" else null
@@ -132,7 +132,10 @@ class Library(
     private val decadesById: Map<String, AlbumGroup>
 
     init {
-        this.tracks = tracks.sortedWith(compareBy { SortKey.of(it.title) })
+        val sortKeyCache = HashMap<String, String>(tracks.size)
+        fun cachedSortKey(s: String): String = sortKeyCache.getOrPut(s) { SortKey.of(s) }
+
+        this.tracks = tracks.sortedWith(compareBy { cachedSortKey(it.title) })
         tracksById = tracks.associateBy { it.id }
 
         val albumGroups = groupAlbums(tracks)
@@ -144,36 +147,37 @@ class Library(
                 artist = artistName,
                 artistId = artistId(artistName),
                 year = group.maxOf { it.year },
-                tracks = group.sortedWith(compareBy<Track>({ it.discNumber }, { it.trackNumber }, { SortKey.of(it.title) })),
+                tracks = group.sortedWith(compareBy<Track>({ it.discNumber }, { it.trackNumber }, { cachedSortKey(it.title) })),
             )
         }
-        this.albums = albums.sortedWith(compareBy({ SortKey.of(it.title) }, { SortKey.of(it.artist) }))
+        this.albums = albums.sortedWith(compareBy({ cachedSortKey(it.title) }, { cachedSortKey(it.artist) }))
         albumsById = albums.associateBy { it.id }
-        albumIdByTrack = buildMap { albums.forEach { a -> a.tracks.forEach { put(it.id, a.id) } } }
+        albumIdByTrack = buildMap(tracks.size) { albums.forEach { a -> a.tracks.forEach { put(it.id, a.id) } } }
 
         // Artists are grouped on a folded name, so "Guns N' Roses" and "Guns N’ Roses"
         // (tagged differently by different rippers) are one artist.
         val loose = tracks.filter { it.album.isBlank() }
+        val albumsByArtist = albums.groupBy { it.artistId }
+        val looseByArtist = loose.groupBy { artistId(it.filedUnder.ifBlank { UNKNOWN_ARTIST }) }
         val byArtist = (albums.map { it.artist } + loose.map { it.filedUnder.ifBlank { UNKNOWN_ARTIST } })
             .groupBy { artistId(it) }
         artists = byArtist.map { (id, names) ->
             Artist(
                 id = id,
                 name = mostCommon(names),
-                albums = albums.filter { it.artistId == id }.sortedWith(compareBy({ it.year }, { SortKey.of(it.title) })),
-                looseTracks = loose.filter { artistId(it.filedUnder.ifBlank { UNKNOWN_ARTIST }) == id }
-                    .sortedWith(compareBy { SortKey.of(it.title) }),
+                albums = albumsByArtist[id].orEmpty().sortedWith(compareBy({ it.year }, { cachedSortKey(it.title) })),
+                looseTracks = looseByArtist[id].orEmpty().sortedWith(compareBy { cachedSortKey(it.title) }),
             )
-        }.sortedWith(compareBy { SortKey.of(it.name) })
+        }.sortedWith(compareBy { cachedSortKey(it.name) })
         artistsById = artists.associateBy { it.id }
 
-        val byArtistThenYear = compareBy<Album>({ SortKey.of(it.artist) }, { it.year }, { SortKey.of(it.title) })
+        val byArtistThenYear = compareBy<Album>({ cachedSortKey(it.artist) }, { it.year }, { cachedSortKey(it.title) })
         genres = albums.flatMap { a -> a.genres.map { it to a } }
             .groupBy { fold(it.first) }
             .map { (key, pairs) ->
                 AlbumGroup("g" + shortHash(key), titleCase(mostCommon(pairs.map { it.first })), pairs.map { it.second }.distinct().sortedWith(byArtistThenYear))
             }
-            .sortedBy { SortKey.of(it.name) }
+            .sortedBy { cachedSortKey(it.name) }
 
         // Two-level genre hierarchy: AI-enriched albums put [BroadGenre, Subgenre1, ...]
         // in GENRE. Legacy single-genre albums whose sole genre is uniquely known as a
@@ -409,15 +413,43 @@ class Library(
     }
 }
 
-private val FOLD_SPACES = Regex("\\s+")
+private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+private val SHA1_LOCAL = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-1") }
 
 /**
  * Folds a name for grouping and matching: case, curly vs straight quotes, and
  * runs of whitespace don't distinguish two names.
  */
-fun fold(s: String): String = s.trim().lowercase(Locale.ROOT)
-    .replace('’', '\'').replace('‘', '\'').replace('“', '"').replace('”', '"')
-    .replace(FOLD_SPACES, " ")
+fun fold(s: String): String {
+    val len = s.length
+    var start = 0
+    while (start < len && s[start].isWhitespace()) start++
+    var end = len
+    while (end > start && s[end - 1].isWhitespace()) end--
+    if (start == end) return ""
+
+    val sb = StringBuilder(end - start)
+    var inSpace = false
+    for (i in start until end) {
+        val c = s[i]
+        if (c.isWhitespace()) {
+            if (!inSpace) {
+                sb.append(' ')
+                inSpace = true
+            }
+        } else {
+            inSpace = false
+            val mapped = when (c) {
+                '’', '‘' -> '\''
+                '“', '”' -> '"'
+                in 'A'..'Z' -> (c.code + 32).toChar()
+                else -> if (c.code < 128) c else c.lowercaseChar()
+            }
+            sb.append(mapped)
+        }
+    }
+    return sb.toString()
+}
 
 object SortKey {
     /** Sort ignoring case, quotes and a leading "The ". */
@@ -425,6 +457,14 @@ object SortKey {
 }
 
 fun shortHash(s: String): String {
-    val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
-    return d.take(8).joinToString("") { "%02x".format(it) }
+    val md = SHA1_LOCAL.get()
+    md.reset()
+    val d = md.digest(s.toByteArray())
+    val chars = CharArray(16)
+    for (i in 0 until 8) {
+        val b = d[i].toInt() and 0xFF
+        chars[i * 2] = HEX_CHARS[b ushr 4]
+        chars[i * 2 + 1] = HEX_CHARS[b and 0x0F]
+    }
+    return String(chars)
 }

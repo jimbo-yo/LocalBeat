@@ -11,9 +11,6 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 data class TvPlaylist(
     val id: String,
@@ -87,14 +84,28 @@ class TvSubsonic(
     }
 
     /** Fetches the full song library from the server. */
-    fun tracks(): List<Track> {
+    fun tracks(onTiming: ((String) -> Unit)? = null): List<Track> {
+        val t0 = System.nanoTime()
+        var albumPages = 0
         val albums = paged("getAlbumList2", "albumList2", "album", listOf("type" to "alphabeticalByName")) { offset ->
+            albumPages++
             listOf("size" to PAGE.toString(), "offset" to offset.toString())
         }
+        val t1 = System.nanoTime()
+        var songPages = 0
         val songs = paged("search3", "searchResult3", "song", listOf("query" to "", "artistCount" to "0", "albumCount" to "0")) { offset ->
+            songPages++
             listOf("songCount" to PAGE.toString(), "songOffset" to offset.toString())
         }
-        return toTracks(serverKey, albums, songs)
+        val t2 = System.nanoTime()
+        val out = toTracks(serverKey, albums, songs)
+        val t3 = System.nanoTime()
+        onTiming?.invoke(
+            "getAlbumList2=${(t1 - t0) / 1_000_000}ms (${albumPages}p, ${albums.size} albums) | " +
+                "search3=${(t2 - t1) / 1_000_000}ms (${songPages}p, ${songs.size} songs) | " +
+                "toTracks=${(t3 - t2) / 1_000_000}ms (${out.size} tracks)",
+        )
+        return out
     }
 
     /** Fetches all visible server playlists with their song lists (view/play only on TV v1). */
@@ -148,9 +159,18 @@ class TvSubsonic(
 
         fun trackId(serverKey: String, songId: String): String = "s" + shortHash("$serverKey|$songId")
 
-        fun md5Hex(s: String): String =
-            MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+        private val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+
+        fun md5Hex(s: String): String {
+            val d = MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8))
+            val chars = CharArray(d.size * 2)
+            for (i in d.indices) {
+                val b = d[i].toInt() and 0xFF
+                chars[i * 2] = HEX[b ushr 4]
+                chars[i * 2 + 1] = HEX[b and 0x0F]
+            }
+            return String(chars)
+        }
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -254,17 +274,41 @@ class TvSubsonic(
             )
         }
 
-        /** API-25-safe ISO-8601 UTC timestamp parser ("2026-11-08T21:37:01.123Z" -> epoch seconds). */
+        /** Zero-allocation API-25-safe ISO-8601 UTC timestamp parser ("2026-11-08T21:37:01.123Z" -> epoch seconds). */
         fun isoSeconds(s: String): Long {
             val clean = s.trim()
-            if (clean.length < 19) return 0L
-            // Normalize fractional seconds / trailing Z to yyyy-MM-dd'T'HH:mm:ss
-            val core = clean.substring(0, 19)
-            return runCatching {
-                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(core)?.time?.div(1000L) ?: 0L
-            }.getOrDefault(0L)
+            if (clean.length < 19 || clean[4] != '-' || clean[7] != '-' || clean[10] != 'T' || clean[13] != ':' || clean[16] != ':') {
+                return 0L
+            }
+            val year = parseDigits(clean, 0, 4) ?: return 0L
+            val month = parseDigits(clean, 5, 2) ?: return 0L
+            val day = parseDigits(clean, 8, 2) ?: return 0L
+            val hour = parseDigits(clean, 11, 2) ?: return 0L
+            val minute = parseDigits(clean, 14, 2) ?: return 0L
+            val second = parseDigits(clean, 17, 2) ?: return 0L
+            if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) return 0L
+            val days = daysFromCivil(year, month, day)
+            return days * 86_400L + hour * 3_600L + minute * 60L + second
+        }
+
+        private fun parseDigits(s: String, start: Int, count: Int): Int? {
+            var acc = 0
+            for (i in start until start + count) {
+                val d = s[i] - '0'
+                if (d !in 0..9) return null
+                acc = acc * 10 + d
+            }
+            return acc
+        }
+
+        /** Howard Hinnant's civil-from-days inverse: UTC days since 1970-01-01. */
+        private fun daysFromCivil(yIn: Int, m: Int, d: Int): Long {
+            val y = (if (m <= 2) yIn - 1 else yIn).toLong()
+            val era = (if (y >= 0) y else y - 399) / 400
+            val yoe = y - era * 400
+            val doy = (153 * (if (m > 2) m - 3 else m + 9) + 2) / 5 + d - 1
+            val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            return era * 146_097 + doe - 719_468
         }
     }
 }

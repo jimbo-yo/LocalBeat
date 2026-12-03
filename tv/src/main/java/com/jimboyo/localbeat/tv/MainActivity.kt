@@ -2,6 +2,7 @@ package com.jimboyo.localbeat.tv
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -24,12 +25,15 @@ import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.tv.core.LanAddress
 import com.jimboyo.localbeat.tv.core.Playing
+import com.jimboyo.localbeat.tv.core.TvLibraryCache
 import com.jimboyo.localbeat.tv.core.TvPlaylist
 import com.jimboyo.localbeat.tv.core.TvQueueStore
 import com.jimboyo.localbeat.tv.core.TvSearchIndex
 import com.jimboyo.localbeat.tv.core.TvSubsonic
 import com.jimboyo.localbeat.tv.player.SurroundMode
 import com.jimboyo.localbeat.tv.player.TvPlayer
+import com.jimboyo.localbeat.tv.ui.BlurredBackdrop
+import com.jimboyo.localbeat.tv.ui.TopNavBar
 import com.jimboyo.localbeat.tv.ui.CoverArtCache
 import com.jimboyo.localbeat.tv.ui.EntryPoint
 import com.jimboyo.localbeat.tv.ui.ExplorePage
@@ -41,24 +45,27 @@ import com.jimboyo.localbeat.tv.ui.LocalBeatTvTheme
 import com.jimboyo.localbeat.tv.ui.NowPlayingScreen
 import com.jimboyo.localbeat.tv.ui.PlayerStrip
 import com.jimboyo.localbeat.tv.ui.PlaylistsPage
-import com.jimboyo.localbeat.tv.ui.Rail
 import com.jimboyo.localbeat.tv.ui.SearchPage
 import com.jimboyo.localbeat.tv.ui.SetupScreen
+import com.jimboyo.localbeat.tv.ui.SongGroupKind
 import com.jimboyo.localbeat.tv.ui.TvColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : ComponentActivity() {
     private class ReadySession(
         val subsonic: TvSubsonic,
-        val library: Library,
+        initialLibrary: Library,
         val player: TvPlayer,
         val covers: CoverArtCache,
-    )
+    ) {
+        var library by mutableStateOf(initialLibrary)
+    }
 
     private var session by mutableStateOf<ReadySession?>(null)
     private var searchIndex by mutableStateOf<TvSearchIndex?>(null)
@@ -74,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var playlistsRefreshing by mutableStateOf(false)
     private var searchQuery by mutableStateOf("")
     private var nowPlaying by mutableStateOf(false)
+    private var focusedCoverId by mutableStateOf("")
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
@@ -138,34 +146,37 @@ class MainActivity : ComponentActivity() {
                     nowPlaying -> {
                         val playerState by cur.player.state.collectAsState()
                         val surround by cur.player.surround.collectAsState()
-                        NowPlayingScreen(
-                            state = playerState,
-                            surround = surround,
-                            coverCache = cur.covers,
-                            onPlayPause = { cur.player.playPause() },
-                            onPrevious = { cur.player.previous() },
-                            onNext = { cur.player.next() },
-                            onJump = { cur.player.jump(it) },
-                            onRandomAlbum = { playRandomAlbum(cur) },
-                            onCycleSurround = { cur.player.cycleSurround() },
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            BlurredBackdrop(
+                                cache = cur.covers,
+                                coverId = playerState.currentTrack?.serverCoverArt.orEmpty(),
+                            )
+                            NowPlayingScreen(
+                                state = playerState,
+                                surround = surround,
+                                coverCache = cur.covers,
+                                onPlayPause = { cur.player.playPause() },
+                                onPrevious = { cur.player.previous() },
+                                onNext = { cur.player.next() },
+                                onJump = { cur.player.jump(it) },
+                                onRandomAlbum = { playRandomAlbum(cur) },
+                                onCycleSurround = { cur.player.cycleSurround() },
+                            )
+                        }
                     }
 
                     else -> {
                         val playerState by cur.player.state.collectAsState()
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(TvColors.navy),
-                        ) {
-                            PlayerStrip(
-                                state = playerState,
-                                coverCache = cur.covers,
-                                onOpenNowPlaying = { nowPlaying = true },
-                                onPlayPause = { cur.player.playPause() },
+                        val backdropCover = focusedCoverId.ifBlank {
+                            playerState.currentTrack?.serverCoverArt.orEmpty()
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            BlurredBackdrop(
+                                cache = cur.covers,
+                                coverId = backdropCover,
                             )
-                            Row(modifier = Modifier.weight(1f)) {
-                                Rail(
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                TopNavBar(
                                     current = page,
                                     onSelect = { selected ->
                                         if (selected == EntryPoint.LIBRARY && page == EntryPoint.LIBRARY) {
@@ -180,11 +191,37 @@ class MainActivity : ComponentActivity() {
                                     when (page) {
                                         EntryPoint.EXPLORE -> ExplorePage(
                                             library = cur.library,
+                                            coverCache = cur.covers,
                                             onShuffleAll = { playAndOpen(cur, Playing.shuffled(cur.library.tracks)) },
                                             onRandomAlbum = { playRandomAlbum(cur) },
+                                            onOpenAlbum = { album ->
+                                                libraryStack = listOf(LibraryRoute.Home, LibraryRoute.AlbumDetail(album.id))
+                                                page = EntryPoint.LIBRARY
+                                            },
+                                            onOpenMood = { mood ->
+                                                libraryStack = listOf(
+                                                    LibraryRoute.Home,
+                                                    LibraryRoute.SongGroupDetail(mood.name, SongGroupKind.MOOD, mood.key),
+                                                )
+                                                page = EntryPoint.LIBRARY
+                                            },
+                                            onOpenGenre = { genre ->
+                                                libraryStack = listOf(
+                                                    LibraryRoute.Home,
+                                                    LibraryRoute.SongGroupDetail(genre.name, SongGroupKind.GENRE, genre.key),
+                                                )
+                                                page = EntryPoint.LIBRARY
+                                            },
+                                            onOpenDecade = { decade ->
+                                                libraryStack = listOf(LibraryRoute.Home, LibraryRoute.DecadeDetail(decade.id))
+                                                page = EntryPoint.LIBRARY
+                                            },
                                             onOpenSettings = {
                                                 setupError = null
                                                 showSetup = true
+                                            },
+                                            onFocusCover = { coverId ->
+                                                if (coverId.isNotBlank()) focusedCoverId = coverId
                                             },
                                         )
 
@@ -231,6 +268,12 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                                PlayerStrip(
+                                    state = playerState,
+                                    coverCache = cur.covers,
+                                    onOpenNowPlaying = { nowPlaying = true },
+                                    onPlayPause = { cur.player.playPause() },
+                                )
                             }
                         }
                     }
@@ -347,19 +390,42 @@ class MainActivity : ComponentActivity() {
     private fun connectAndLoad(server: String, user: String, secret: String) {
         setupBusy = true
         setupError = null
-        loadingMessage = "Connecting to music server…"
+        val cacheFile = File(filesDir, "tv-library.bin")
+        loadingMessage = "Loading your library…"
+        val tStart = System.nanoTime()
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     val sub = TvSubsonic(server, user.trim(), secret.trim())
-                    val tracks = sub.tracks()
-                    withContext(Dispatchers.Main) {
-                        loadingMessage = "Organising ${tracks.size} songs…"
+                    val tCache0 = System.nanoTime()
+                    val cached = TvLibraryCache.read(cacheFile, sub.serverKey)
+                    val tCache1 = System.nanoTime()
+                    if (!cached.isNullOrEmpty()) {
+                        Log.i(TAG_TIMING, "cacheRead=${(tCache1 - tCache0) / 1_000_000}ms (${cached.size} tracks)")
+                        Triple(sub, cached, /* fromCache = */ true)
+                    } else {
+                        Log.i(TAG_TIMING, "cacheMiss=${(tCache1 - tCache0) / 1_000_000}ms")
+                        withContext(Dispatchers.Main) {
+                            loadingMessage = "Connecting to music server…"
+                        }
+                        val tracks = sub.tracks { detail -> Log.i(TAG_TIMING, "coldFetch: $detail") }
+                        val tWrite0 = System.nanoTime()
+                        TvLibraryCache.write(cacheFile, sub.serverKey, tracks)
+                        Log.i(TAG_TIMING, "cacheWrite=${(System.nanoTime() - tWrite0) / 1_000_000}ms")
+                        Triple(sub, tracks, /* fromCache = */ false)
                     }
-                    sub to Library(tracks)
                 }
             }
-            result.onSuccess { (sub, library) ->
+            loaded.onSuccess { (sub, tracks, fromCache) ->
+                val tLib0 = System.nanoTime()
+                val library = withContext(Dispatchers.Default) { Library(tracks) }
+                val tLib1 = System.nanoTime()
+                Log.i(
+                    TAG_TIMING,
+                    "Library()=${(tLib1 - tLib0) / 1_000_000}ms " +
+                        "(${library.albums.size} albums, ${library.artists.size} artists, ${library.tracks.size} tracks) | " +
+                        "TOTAL_TO_UI=${(tLib1 - tStart) / 1_000_000}ms (fromCache=$fromCache)",
+                )
                 prefs.edit()
                     .putString(KEY_SERVER, sub.base)
                     .putString(KEY_USER, user.trim())
@@ -395,16 +461,46 @@ class MainActivity : ComponentActivity() {
                 playlists = emptyList()
                 selectedPlaylistId = null
                 searchIndex = null
-                session = ReadySession(sub, library, player, CoverArtCache(sub))
+                val ready = ReadySession(sub, library, player, CoverArtCache(sub))
+                session = ready
                 showSetup = false
                 setupBusy = false
                 loadingMessage = null
 
                 // Build search index and fetch playlists in the background so startup stays fast.
                 lifecycleScope.launch {
+                    val tIdx = System.nanoTime()
                     searchIndex = withContext(Dispatchers.Default) { TvSearchIndex(library) }
+                    Log.i(TAG_TIMING, "bg TvSearchIndex()=${(System.nanoTime() - tIdx) / 1_000_000}ms")
                 }
-                refreshPlaylists(sub)
+                lifecycleScope.launch {
+                    val tPl = System.nanoTime()
+                    val loadedPl = withContext(Dispatchers.IO) { runCatching { sub.playlists() }.getOrNull() }
+                    if (loadedPl != null) playlists = loadedPl
+                    Log.i(TAG_TIMING, "bg playlists()=${(System.nanoTime() - tPl) / 1_000_000}ms (${playlists.size} lists)")
+                }
+
+                // If we booted from the disk cache, silently refresh from the server in the background.
+                if (fromCache) {
+                    lifecycleScope.launch {
+                        val tBg0 = System.nanoTime()
+                        val fresh = withContext(Dispatchers.IO) {
+                            runCatching {
+                                sub.tracks { detail -> Log.i(TAG_TIMING, "bgRefresh: $detail") }
+                            }.getOrNull()?.also { list ->
+                                TvLibraryCache.write(cacheFile, sub.serverKey, list)
+                            }
+                        }
+                        Log.i(TAG_TIMING, "bgRefreshTotal=${(System.nanoTime() - tBg0) / 1_000_000}ms (changed=${fresh != null && fresh != tracks})")
+                        if (fresh != null && fresh != tracks && session === ready) {
+                            val tRelib = System.nanoTime()
+                            val updated = withContext(Dispatchers.Default) { Library(fresh) }
+                            ready.library = updated
+                            searchIndex = withContext(Dispatchers.Default) { TvSearchIndex(updated) }
+                            Log.i(TAG_TIMING, "bgRebuildLibrary+Index=${(System.nanoTime() - tRelib) / 1_000_000}ms")
+                        }
+                    }
+                }
             }.onFailure { e ->
                 setupBusy = false
                 loadingMessage = null
@@ -415,6 +511,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG_TIMING = "LocalBeatTiming"
         private const val PREFS_NAME = "localbeat_tv"
         private const val KEY_SERVER = "server"
         private const val KEY_USER = "user"

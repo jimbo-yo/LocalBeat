@@ -28,12 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object TvColors {
-    val navy = Color(0xFF1B2A3A)
-    val navyLight = Color(0xFF2A3D52)
-    val navyDark = Color(0xFF121D28)
+    val navy = Color(0xFF0B1017)
+    val navyLight = Color(0xFF1D2838)
+    val navyDark = Color(0xB80E1520)
     val gold = Color(0xFFF2B33D)
     val text = Color(0xFFFFFFFF)
-    val dim = Color(0xFFA9B4C0)
+    val dim = Color(0xFFB4BFC9)
     val error = Color(0xFFFF8080)
 }
 
@@ -58,15 +58,15 @@ fun TvButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    minWidth: Dp = 132.dp,
+    minWidth: Dp = 104.dp,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .widthIn(min = minWidth)
-            .heightIn(min = 44.dp)
+            .heightIn(min = 34.dp)
             .clip(shape)
             .background(if (focused) TvColors.gold else TvColors.navyLight)
             .border(
@@ -76,12 +76,12 @@ fun TvButton(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
             text = label,
             color = if (focused) TvColors.navy else TvColors.text,
-            fontSize = 18.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,

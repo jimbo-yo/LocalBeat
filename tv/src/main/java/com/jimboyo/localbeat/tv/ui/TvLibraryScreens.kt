@@ -49,7 +49,11 @@ import com.jimboyo.localbeat.library.Artist
 import com.jimboyo.localbeat.library.BroadGenreGroup
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Track
+import com.jimboyo.localbeat.library.fold
+import com.jimboyo.localbeat.library.splitGenres
 import com.jimboyo.localbeat.tv.core.Playing
+
+enum class SongGroupKind { MOOD, GENRE }
 
 enum class LibraryTab(val label: String) {
     ALBUMS("Albums"),
@@ -64,6 +68,7 @@ sealed interface LibraryRoute {
     data class ArtistDetail(val artistId: String) : LibraryRoute
     data class GenreDetail(val broadGenreId: String) : LibraryRoute
     data class DecadeDetail(val decadeId: String) : LibraryRoute
+    data class SongGroupDetail(val title: String, val kind: SongGroupKind, val key: String) : LibraryRoute
 }
 
 @Composable
@@ -146,6 +151,29 @@ fun LibraryPage(
                     onOpenAlbum = { onNavigate(LibraryRoute.AlbumDetail(it.id)) },
                     onPlayAll = { onPlayTracks(group.albums.flatMap { it.tracks }, 0) },
                     onShuffle = { onPlayTracks(Playing.shuffled(group.albums.flatMap { it.tracks }), 0) },
+                )
+            }
+        }
+
+        is LibraryRoute.SongGroupDetail -> {
+            val tracks = remember(library, route.kind, route.key) {
+                library.tracks.filter { t ->
+                    val raw = when (route.kind) {
+                        SongGroupKind.MOOD -> t.mood
+                        SongGroupKind.GENRE -> t.genre
+                    }
+                    splitGenres(raw).any { fold(it) == route.key }
+                }
+            }
+            if (tracks.isEmpty()) {
+                EmptyLibraryMessage("No songs found")
+            } else {
+                SongGroupDetailView(
+                    title = route.title,
+                    tracks = tracks,
+                    coverCache = coverCache,
+                    onPlayFrom = { idx -> onPlayTracks(tracks, idx) },
+                    onShuffle = { onPlayTracks(Playing.shuffled(tracks), 0) },
                 )
             }
         }
@@ -789,6 +817,121 @@ private fun AlbumGroupDetailView(
             onOpenAlbum = onOpenAlbum,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@Composable
+private fun SongGroupDetailView(
+    title: String,
+    tracks: List<Track>,
+    coverCache: CoverArtCache,
+    onPlayFrom: (Int) -> Unit,
+    onShuffle: () -> Unit,
+) {
+    val shuffleFocus = remember { FocusRequester() }
+    LaunchedEffect(title) {
+        runCatching { shuffleFocus.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp, vertical = 20.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = TvColors.gold,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                    color = TvColors.dim,
+                    fontSize = 15.sp,
+                )
+            }
+            TvButton(
+                label = "Shuffle",
+                onClick = onShuffle,
+                minWidth = 130.dp,
+                modifier = Modifier.focusRequester(shuffleFocus),
+            )
+            TvButton(
+                label = "Play all",
+                onClick = { onPlayFrom(0) },
+                minWidth = 130.dp,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            itemsIndexed(tracks, key = { idx, t -> "$idx-${t.id}" }) { idx, track ->
+                var focused by remember { mutableStateOf(false) }
+                val shape = RoundedCornerShape(8.dp)
+                val sub = listOfNotNull(
+                    track.artist.takeIf { it.isNotBlank() },
+                    track.album.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(if (focused) TvColors.navyLight else Color.Transparent)
+                        .border(
+                            width = if (focused) 2.dp else 0.dp,
+                            color = if (focused) TvColors.gold else Color.Transparent,
+                            shape = shape,
+                        )
+                        .onFocusChanged { focused = it.isFocused }
+                        .clickable { onPlayFrom(idx) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    CoverBox(
+                        cache = coverCache,
+                        coverId = track.serverCoverArt,
+                        size = 160,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            color = if (focused) TvColors.gold else TvColors.text,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (sub.isNotBlank()) {
+                            Text(
+                                text = sub,
+                                color = TvColors.dim,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = Playing.formatTime(track.durationMs),
+                        color = TvColors.dim,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+        }
     }
 }
 
