@@ -367,6 +367,7 @@ fun NowPlayingScreen(
     onJump: (Int) -> Unit,
     onRandomAlbum: () -> Unit,
     onCycleSurround: () -> Unit,
+    onOpenVisualizer: () -> Unit,
 ) {
     val song = state.currentTrack
     if (song == null) {
@@ -515,9 +516,14 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TvButton(
+                    label = "Visualizer",
+                    onClick = onOpenVisualizer,
+                    minWidth = 148.dp,
+                )
+                TvButton(
                     label = surround.label,
                     onClick = onCycleSurround,
-                    minWidth = 200.dp,
+                    minWidth = 190.dp,
                 )
                 if (surround != SurroundMode.OFF) {
                     Text(

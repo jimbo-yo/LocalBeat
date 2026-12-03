@@ -70,6 +70,9 @@ class TvPlayer(
     private val _surround = MutableStateFlow(initialSurround)
     val surround: StateFlow<SurroundMode> = _surround.asStateFlow()
 
+    /** Real-time PCM tap for full-screen visualizers (dormant unless `analyzer.active == true`). */
+    val analyzer: AudioAnalyzer = AudioAnalyzer()
+
     fun cycleSurround(): SurroundMode {
         val next = _surround.value.next()
         _surround.value = next
@@ -110,6 +113,7 @@ class TvPlayer(
     @OptIn(UnstableApi::class)
     private fun ensureExo(): ExoPlayer {
         exo?.let { return it }
+        val visualizer = VisualizerProcessor(analyzer)
         val proLogic = ProLogicProcessor { _surround.value }
         val renderers = object : DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
@@ -118,7 +122,7 @@ class TvPlayer(
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink =
                 DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(proLogic))
+                    .setAudioProcessors(arrayOf(visualizer, proLogic))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()

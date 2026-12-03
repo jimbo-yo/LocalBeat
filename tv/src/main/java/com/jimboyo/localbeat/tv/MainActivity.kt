@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -32,6 +33,7 @@ import com.jimboyo.localbeat.tv.core.TvSearchIndex
 import com.jimboyo.localbeat.tv.core.TvSubsonic
 import com.jimboyo.localbeat.tv.player.SurroundMode
 import com.jimboyo.localbeat.tv.player.TvPlayer
+import com.jimboyo.localbeat.tv.player.VisualizerMode
 import com.jimboyo.localbeat.tv.ui.BlurredBackdrop
 import com.jimboyo.localbeat.tv.ui.TopNavBar
 import com.jimboyo.localbeat.tv.ui.CoverArtCache
@@ -49,6 +51,7 @@ import com.jimboyo.localbeat.tv.ui.SearchPage
 import com.jimboyo.localbeat.tv.ui.SetupScreen
 import com.jimboyo.localbeat.tv.ui.SongGroupKind
 import com.jimboyo.localbeat.tv.ui.TvColors
+import com.jimboyo.localbeat.tv.ui.VisualizerScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,18 +84,22 @@ class MainActivity : ComponentActivity() {
     private var playlistsRefreshing by mutableStateOf(false)
     private var searchQuery by mutableStateOf("")
     private var nowPlaying by mutableStateOf(false)
+    private var visualizerOpen by mutableStateOf(false)
+    private var visualizerMode by mutableStateOf(VisualizerMode.PRISM_BARS)
     private var focusedCoverId by mutableStateOf("")
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        visualizerMode = VisualizerMode.fromName(prefs.getString(KEY_VISUALIZER_MODE, null))
 
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
+                        visualizerOpen -> setVisualizerVisible(false)
                         nowPlaying -> nowPlaying = false
                         showSetup && session != null -> showSetup = false
                         page == EntryPoint.LIBRARY && libraryStack.size > 1 -> {
@@ -143,6 +150,20 @@ class MainActivity : ComponentActivity() {
                         LoadingScreen(message = loading ?: "Loading your library…")
                     }
 
+                    visualizerOpen -> {
+                        val playerState by cur.player.state.collectAsState()
+                        VisualizerScreen(
+                            state = playerState,
+                            analyzer = cur.player.analyzer,
+                            mode = visualizerMode,
+                            coverCache = cur.covers,
+                            onModeChange = { next ->
+                                visualizerMode = next
+                                prefs.edit().putString(KEY_VISUALIZER_MODE, next.name).apply()
+                            },
+                        )
+                    }
+
                     nowPlaying -> {
                         val playerState by cur.player.state.collectAsState()
                         val surround by cur.player.surround.collectAsState()
@@ -161,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                 onJump = { cur.player.jump(it) },
                                 onRandomAlbum = { playRandomAlbum(cur) },
                                 onCycleSurround = { cur.player.cycleSurround() },
+                                onOpenVisualizer = { setVisualizerVisible(true) },
                             )
                         }
                     }
@@ -529,6 +551,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setVisualizerVisible(visible: Boolean) {
+        visualizerOpen = visible
+        if (visible) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     private fun loadIndexEtag(serverKey: String): String? =
         if (prefs.getString(KEY_INDEX_SERVER, null) == serverKey) prefs.getString(KEY_INDEX_ETAG, null) else null
 
@@ -547,6 +578,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SECRET = "secret"
         private const val KEY_QUEUE = "queue"
         private const val KEY_SURROUND = "surround_mode"
+        private const val KEY_VISUALIZER_MODE = "visualizer_mode"
         private const val KEY_INDEX_SERVER = "index_server"
         private const val KEY_INDEX_ETAG = "index_etag"
         private const val DEFAULT_SERVER = "http://192.168.50.143:4533"
