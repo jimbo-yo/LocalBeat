@@ -32,7 +32,7 @@ class TvCoreTest {
     fun subsonicStreamsOriginalFilesAndSkipsDrm() {
         val sub = TvSubsonic("192.168.50.143:4533", "tv", "secret")
         val stream = sub.streamUrl("song-1")
-        assertTrue(stream.startsWith("http://192.168.50.143:4533/rest/stream?id=song-1&"))
+        assertTrue(stream.startsWith("http://192.168.50.143:4533/rest/stream?id=song-1&format=raw&"))
         assertFalse("Must never transcode to opus", stream.contains("format=opus"))
         assertFalse("Must never limit bitrate", stream.contains("maxBitRate"))
 
@@ -49,6 +49,12 @@ class TvCoreTest {
         assertTrue(tracks[0].cdRip)
         assertFalse(tracks[1].cdRip)
         assertTrue(tracks[0].dateAdded > 0L)
+
+        // Fire OS 6 (API < 27): FLAC requests lossless WAV; MP3 stays raw.
+        assertTrue(sub.streamUrl(tracks[0], preferWavForFlac = true).contains("format=wav"))
+        assertTrue(sub.streamUrl(tracks[1], preferWavForFlac = true).contains("format=raw"))
+        // Newer Android TV (API >= 27): FLAC stays raw.
+        assertTrue(sub.streamUrl(tracks[0], preferWavForFlac = false).contains("format=raw"))
     }
 
     @Test
@@ -112,5 +118,37 @@ class TvCoreTest {
         val plRes = TvSearch.run("90s", lib, listOf(pl))
         assertEquals(1, plRes.playlists.size)
         assertEquals("90s Rock", plRes.playlists[0].name)
+    }
+
+    @Test
+    fun parseIndexTracksMapsFieldsAndSkipsDrm() {
+        val sub = TvSubsonic("192.168.50.143:4533", "tv", "secret")
+        val indexObj = JSONObject(
+            """{
+              "version": 1,
+              "revision": "abc123",
+              "tracks": [
+                {
+                  "id": "s1", "path": "Hole/Live Through This/01. Violet.flac",
+                  "size": 24000000, "durationMs": 204000, "dateAdded": 1731000000,
+                  "title": "Violet", "artist": "Hole", "albumArtist": "Hole",
+                  "album": "Live Through This", "track": 1, "disc": 1, "year": 1994,
+                  "genre": "Rock; Grunge", "mood": "Raw", "mbAlbumId": "mb-1",
+                  "coverArt": "a1", "suffix": "flac", "cdRip": true
+                },
+                {
+                  "id": "s2", "path": "Old/DRM.m4p", "durationMs": 100000,
+                  "title": "DRM", "artist": "X", "album": "Y", "suffix": "m4p", "cdRip": false
+                }
+              ]
+            }""",
+        )
+        val tracks = TvSubsonic.parseIndexTracks(sub.serverKey, indexObj)
+        assertEquals(1, tracks.size)
+        assertEquals("Violet", tracks[0].title)
+        assertEquals(1994, tracks[0].year)
+        assertTrue(tracks[0].cdRip)
+        assertEquals("a1", tracks[0].serverCoverArt)
+        assertEquals(1731000000L, tracks[0].dateAdded)
     }
 }

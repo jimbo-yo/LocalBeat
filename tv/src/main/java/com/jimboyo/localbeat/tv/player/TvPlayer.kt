@@ -1,6 +1,7 @@
 package com.jimboyo.localbeat.tv.player
 
 import android.content.Context
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -148,7 +149,9 @@ class TvPlayer(
             error = null,
         )
         val player = ensureExo()
-        val items = queue.map { MediaItem.fromUri(subsonic.streamUrl(it.serverSongId)) }
+        // Android 7.1 / Fire OS 6 (API 25) has no built-in MediaCodec FLAC decoder (added in API 27).
+        val preferWavForFlac = Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1
+        val items = queue.map { MediaItem.fromUri(subsonic.streamUrl(it, preferWavForFlac)) }
         player.setMediaItems(items, clamped, pos)
         player.prepare()
         player.playWhenReady = true

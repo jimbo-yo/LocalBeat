@@ -41,6 +41,11 @@ class TvSubsonic(
 
     class SubsonicException(val code: Int, message: String) : IOException(message)
 
+    sealed interface IndexResult {
+        data object NotModified : IndexResult
+        data class Updated(val tracks: List<Track>, val etag: String?) : IndexResult
+    }
+
     fun url(method: String, params: List<Pair<String, String>> = emptyList()): String {
         val salt = ByteArray(8).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         val token = md5Hex(password + salt)
@@ -55,8 +60,15 @@ class TvSubsonic(
         return "$base/rest/$method?" + all.joinToString("&") { (k, v) -> "$k=${enc(v)}" }
     }
 
-    /** Original file as-is (FLAC, MP3, AAC, ALAC — never Opus, never re-encoded). */
-    fun streamUrl(songId: String): String = url("stream", listOf("id" to songId))
+    /** Original file as-is (`format=raw`), or lossless `format=wav` for FLAC on API < 27 (Fire OS 6). */
+    fun streamUrl(songId: String, format: String = "raw"): String =
+        url("stream", listOf("id" to songId, "format" to format))
+
+    fun streamUrl(track: Track, preferWavForFlac: Boolean): String {
+        val isFlac = track.cdRip || track.path.endsWith(".flac", ignoreCase = true)
+        val fmt = if (preferWavForFlac && isFlac) "wav" else "raw"
+        return streamUrl(track.serverSongId, fmt)
+    }
 
     fun coverUrl(coverArtId: String, size: Int = 600): String =
         url("getCoverArt", listOf("id" to coverArtId, "size" to size.toString()))
@@ -81,6 +93,52 @@ class TvSubsonic(
 
     fun ping() {
         call("ping")
+    }
+
+    /**
+     * Fetches the pre-built catalogue index in a single HTTP request with ETag
+     * support (`304 Not Modified` on warm launches). Falls back automatically to
+     * paged `getAlbumList2` + `search3` if the server doesn't have `localbeatIndex`.
+     */
+    fun fetchIndex(etag: String? = null, onTiming: ((String) -> Unit)? = null): IndexResult {
+        val t0 = System.nanoTime()
+        val c = open(URL(url("getLocalBeatIndex")))
+        try {
+            c.connectTimeout = 8_000
+            c.readTimeout = 30_000
+            if (!etag.isNullOrBlank()) {
+                c.setRequestProperty("If-None-Match", etag)
+            }
+            val code = c.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                onTiming?.invoke("getLocalBeatIndex=304 Not Modified (${(System.nanoTime() - t0) / 1_000_000}ms)")
+                return IndexResult.NotModified
+            }
+            val body = (if (code >= 400) c.errorStream else c.inputStream)
+                ?.use { String(readLimited(it, MAX_JSON_BYTES), Charsets.UTF_8) }
+                .orEmpty()
+            val tHttp = System.nanoTime()
+            if (code in 200..299 && body.trimStart().startsWith("{")) {
+                val parsed = runCatching { parseResponse(body) }.getOrNull()
+                val idx = parsed?.optJSONObject("localbeatIndex")
+                if (idx != null) {
+                    val out = parseIndexTracks(serverKey, idx)
+                    val newEtag = c.getHeaderField("ETag")
+                        ?: idx.optString("revision").takeIf { it.isNotBlank() }?.let { "\"$it\"" }
+                    val tParse = System.nanoTime()
+                    onTiming?.invoke(
+                        "getLocalBeatIndex=200 http=${(tHttp - t0) / 1_000_000}ms " +
+                            "parse=${(tParse - tHttp) / 1_000_000}ms (${out.size} tracks, ${body.length / 1024}KB)",
+                    )
+                    return IndexResult.Updated(out, newEtag)
+                }
+            }
+        } catch (_: IOException) {
+            // Fall through to legacy paged fetch if the endpoint is unsupported or failed mid-stream.
+        } finally {
+            c.disconnect()
+        }
+        return IndexResult.Updated(tracks(onTiming), null)
     }
 
     /** Fetches the full song library from the server. */
@@ -199,6 +257,44 @@ class TvSubsonic(
                 )
             }
             return r
+        }
+
+        fun parseIndexTracks(serverKey: String, indexObj: JSONObject): List<Track> {
+            val arr = indexObj.optJSONArray("tracks") ?: return emptyList()
+            val out = ArrayList<Track>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optJSONObject(i) ?: continue
+                val id = s.optString("id").ifEmpty { continue }
+                val suffix = s.optString("suffix")
+                if (suffix.equals("m4p", ignoreCase = true)) continue
+                val path = s.optString("path", id)
+                val coverArt = s.optString("coverArt")
+                out += Track(
+                    id = trackId(serverKey, id),
+                    mediaStoreId = -1,
+                    path = "server:$path",
+                    modified = 0,
+                    size = s.optLong("size"),
+                    durationMs = s.optLong("durationMs"),
+                    dateAdded = s.optLong("dateAdded"),
+                    title = s.optString("title").ifBlank { path.substringAfterLast('/').substringBeforeLast('.') },
+                    artist = s.optString("artist"),
+                    albumArtist = s.optString("albumArtist"),
+                    album = s.optString("album"),
+                    trackNumber = s.optInt("track"),
+                    discNumber = s.optInt("disc", 1).coerceAtLeast(1),
+                    discTotal = 1,
+                    year = s.optInt("year"),
+                    genre = s.optString("genre"),
+                    musicBrainzAlbumId = s.optString("mbAlbumId"),
+                    hasEmbeddedArt = coverArt.isNotEmpty(),
+                    serverSongId = id,
+                    serverCoverArt = coverArt,
+                    mood = s.optString("mood"),
+                    cdRip = if (s.has("cdRip")) s.optBoolean("cdRip") else suffix.equals("flac", ignoreCase = true),
+                )
+            }
+            return out
         }
 
         fun toTracks(serverKey: String, albums: List<JSONObject>, songs: List<JSONObject>): List<Track> {

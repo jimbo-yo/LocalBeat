@@ -408,9 +408,14 @@ class MainActivity : ComponentActivity() {
                         withContext(Dispatchers.Main) {
                             loadingMessage = "Connecting to music server…"
                         }
-                        val tracks = sub.tracks { detail -> Log.i(TAG_TIMING, "coldFetch: $detail") }
+                        val fetched = sub.fetchIndex(etag = null) { detail -> Log.i(TAG_TIMING, "coldFetch: $detail") }
+                        val (tracks, newEtag) = when (fetched) {
+                            is TvSubsonic.IndexResult.Updated -> fetched.tracks to fetched.etag
+                            TvSubsonic.IndexResult.NotModified -> emptyList<Track>() to null
+                        }
                         val tWrite0 = System.nanoTime()
                         TvLibraryCache.write(cacheFile, sub.serverKey, tracks)
+                        saveIndexEtag(sub.serverKey, newEtag)
                         Log.i(TAG_TIMING, "cacheWrite=${(System.nanoTime() - tWrite0) / 1_000_000}ms")
                         Triple(sub, tracks, /* fromCache = */ false)
                     }
@@ -484,20 +489,34 @@ class MainActivity : ComponentActivity() {
                 if (fromCache) {
                     lifecycleScope.launch {
                         val tBg0 = System.nanoTime()
-                        val fresh = withContext(Dispatchers.IO) {
+                        val savedEtag = loadIndexEtag(sub.serverKey)
+                        val fetched = withContext(Dispatchers.IO) {
                             runCatching {
-                                sub.tracks { detail -> Log.i(TAG_TIMING, "bgRefresh: $detail") }
-                            }.getOrNull()?.also { list ->
-                                TvLibraryCache.write(cacheFile, sub.serverKey, list)
-                            }
+                                sub.fetchIndex(savedEtag) { detail -> Log.i(TAG_TIMING, "bgRefresh: $detail") }
+                            }.getOrNull()
                         }
-                        Log.i(TAG_TIMING, "bgRefreshTotal=${(System.nanoTime() - tBg0) / 1_000_000}ms (changed=${fresh != null && fresh != tracks})")
-                        if (fresh != null && fresh != tracks && session === ready) {
-                            val tRelib = System.nanoTime()
-                            val updated = withContext(Dispatchers.Default) { Library(fresh) }
-                            ready.library = updated
-                            searchIndex = withContext(Dispatchers.Default) { TvSearchIndex(updated) }
-                            Log.i(TAG_TIMING, "bgRebuildLibrary+Index=${(System.nanoTime() - tRelib) / 1_000_000}ms")
+                        when (fetched) {
+                            TvSubsonic.IndexResult.NotModified -> {
+                                Log.i(TAG_TIMING, "bgRefreshTotal=${(System.nanoTime() - tBg0) / 1_000_000}ms (304 unchanged)")
+                            }
+                            is TvSubsonic.IndexResult.Updated -> {
+                                withContext(Dispatchers.IO) {
+                                    TvLibraryCache.write(cacheFile, sub.serverKey, fetched.tracks)
+                                    saveIndexEtag(sub.serverKey, fetched.etag)
+                                }
+                                val changed = fetched.tracks != tracks
+                                Log.i(TAG_TIMING, "bgRefreshTotal=${(System.nanoTime() - tBg0) / 1_000_000}ms (changed=$changed)")
+                                if (changed && session === ready) {
+                                    val tRelib = System.nanoTime()
+                                    val updated = withContext(Dispatchers.Default) { Library(fetched.tracks) }
+                                    ready.library = updated
+                                    searchIndex = withContext(Dispatchers.Default) { TvSearchIndex(updated) }
+                                    Log.i(TAG_TIMING, "bgRebuildLibrary+Index=${(System.nanoTime() - tRelib) / 1_000_000}ms")
+                                }
+                            }
+                            null -> {
+                                Log.i(TAG_TIMING, "bgRefreshTotal=${(System.nanoTime() - tBg0) / 1_000_000}ms (failed)")
+                            }
                         }
                     }
                 }
@@ -510,6 +529,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun loadIndexEtag(serverKey: String): String? =
+        if (prefs.getString(KEY_INDEX_SERVER, null) == serverKey) prefs.getString(KEY_INDEX_ETAG, null) else null
+
+    private fun saveIndexEtag(serverKey: String, etag: String?) {
+        prefs.edit()
+            .putString(KEY_INDEX_SERVER, serverKey)
+            .putString(KEY_INDEX_ETAG, etag)
+            .apply()
+    }
+
     companion object {
         private const val TAG_TIMING = "LocalBeatTiming"
         private const val PREFS_NAME = "localbeat_tv"
@@ -518,6 +547,8 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SECRET = "secret"
         private const val KEY_QUEUE = "queue"
         private const val KEY_SURROUND = "surround_mode"
+        private const val KEY_INDEX_SERVER = "index_server"
+        private const val KEY_INDEX_ETAG = "index_etag"
         private const val DEFAULT_SERVER = "http://192.168.50.143:4533"
         private const val DEFAULT_DEV_LOGIN = "http://192.168.50.63:8765/login.json"
         private const val SEEK_MS = 10_000L
