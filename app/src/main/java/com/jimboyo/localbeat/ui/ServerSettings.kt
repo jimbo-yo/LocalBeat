@@ -23,12 +23,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.server.ServerStatus
 import com.jimboyo.localbeat.server.TunnelLinkState
 
 /** Settings → Music server (Connected edition only). Off by default; on reveals the rest. */
 @Composable
-fun ServerSection(ui: Ui) {
+fun ServerSection(ui: Ui, lib: Library) {
     val server = ui.app.server ?: return
     val settings by server.settings.collectAsStateWithLifecycle()
     val status by server.status.collectAsStateWithLifecycle()
@@ -83,7 +84,7 @@ fun ServerSection(ui: Ui) {
             color = if (tunnelState == TunnelLinkState.Stalled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    KeptOnPhone(ui)
+    KeptStorageCard(ui = ui, lib = lib, showManageButton = true)
     if (!settings.enabled) return
 
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,32 +138,3 @@ fun ServerSection(ui: Ui) {
     }
 }
 
-/** How many server songs are kept on the phone, the space they take, and a way to remove them all. */
-@Composable
-private fun KeptOnPhone(ui: Ui) {
-    val server = ui.app.server ?: return
-    val off by server.offline.collectAsStateWithLifecycle()
-    if (off.pinned.isEmpty() && off.keptAlbums.isEmpty() && off.keptPlaylists.isEmpty()) return
-    var confirm by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Kept on this phone", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                listOfNotNull(
-                    "${plural(off.ready.size, "song")}, ${megabytes(off.bytes)}",
-                    off.queued.takeIf { it > 0 }?.let { "$it to download" },
-                    off.waiting,
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedButton(onClick = { confirm = true }) { Text("Remove all") }
-    }
-    if (confirm) ConfirmDialog(
-        "Remove all from phone?", "The songs stay on the music server; they just won't play without it.", "Remove all",
-        onDismiss = { confirm = false },
-    ) { server.clearAllKept() }
-}
-
-private fun megabytes(bytes: Long): String =
-    if (bytes >= 1L shl 30) "%.1f GB".format(bytes / (1L shl 30).toDouble()) else "${bytes shr 20} MB"

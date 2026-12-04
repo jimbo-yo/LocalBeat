@@ -97,6 +97,7 @@ fun LibraryAlbumsScreen(ui: Ui, lib: Library) {
         AlbumSort.YEAR, AlbumSort.RECENT -> null
     }
     Column(Modifier.fillMaxSize()) {
+        KeptStorageSummaryBar(ui, lib)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

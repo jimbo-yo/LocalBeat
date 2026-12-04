@@ -61,7 +61,7 @@ fun SettingsScreen(ui: Ui, lib: Library) {
             }
         }
 
-        ServerSection(ui)
+        ServerSection(ui, lib)
 
         val serverEnabled = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value?.enabled == true
         Section("Library")

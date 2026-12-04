@@ -89,6 +89,7 @@ sealed interface Screen {
     data object NowPlaying : Screen
     data object Equalizer : Screen
     data object Settings : Screen
+    data object KeptStorage : Screen
 }
 
 /** The bottom navigation bar's 4 destinations. */
@@ -223,6 +224,7 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
                 when {
                     top == Screen.Settings -> SettingsScreen(ui, all)
                     top == Screen.Equalizer -> EqualizerScreen(ui)
+                    top == Screen.KeptStorage -> KeptStorageScreen(ui, all)
                     !hasPermission && !serverEnabled -> Message("LocalBeat needs access to your music files.", "Allow access", onGrant)
                     library == null -> Unit
                     all.tracks.isEmpty() && serverEnabled -> {
@@ -361,6 +363,7 @@ private fun BackBar(ui: Ui, lib: Library, top: Screen) {
                 Screen.NowPlaying -> ""
                 Screen.Equalizer -> "Equalizer"
                 Screen.Settings -> "Settings"
+                Screen.KeptStorage -> "Kept on this phone"
             },
             style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

@@ -103,6 +103,8 @@ data class OfflineState(
     val waiting: String? = null,
     /** Space the kept songs take. */
     val bytes: Long = 0,
+    /** On-disk size in bytes of each downloaded track ID in [ready]. */
+    val trackBytes: Map<String, Long> = emptyMap(),
 ) {
     val queued: Int get() = pinned.count { it !in ready }
 }

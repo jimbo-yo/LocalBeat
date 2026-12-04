@@ -756,7 +756,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             }
         }
         if (revsChanged) saveRevisions()
-        val bytes = ready.sumOf { File(offlineDir, it).length() }
+        val trackBytes = ready.associateWith { File(offlineDir, it).length() }
+        val bytes = trackBytes.values.sum()
         _offline.update {
             it.copy(
                 pinned = target,
@@ -764,6 +765,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                 keptAlbums = effective.albums,
                 keptPlaylists = effective.playlists,
                 bytes = bytes,
+                trackBytes = trackBytes,
             )
         }
         if (api == null) _tracks.value = pinnedOnly()
@@ -905,7 +907,10 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         return _offline.value.waiting == null
     }
 
-    private fun countBytes() = _offline.update { s -> s.copy(bytes = s.ready.sumOf { File(offlineDir, it).length() }) }
+    private fun countBytes() = _offline.update { s ->
+        val tb = s.ready.associateWith { File(offlineDir, it).length() }
+        s.copy(bytes = tb.values.sum(), trackBytes = tb)
+    }
 
     @Synchronized
     private fun startDownloads() {
