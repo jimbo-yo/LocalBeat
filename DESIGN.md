@@ -281,4 +281,4 @@ A gold disc (brand-gold) with a brand-navy eighth note, drawn in code (`LocalBea
 - **Don't** use gradients, glows or tinted shadows anywhere.
 - **Don't** add a bottom mini-player or an app title on the main page.
 - **Don't** use brand gold or navy outside the LocalBeat mark.
-- **Don't** hard-code a font family; Studio's system fonts (Segoe UI, Noto Sans) are a known gap, not a model.
+- **Don't** hard-code a font family; the user picks one of the bundled four. Studio bundles Figtree (static 400/600/700 instances of the same font, `gui/assets/fonts`), with system fonts only as fallback for scripts Figtree lacks.
