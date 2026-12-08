@@ -114,11 +114,12 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** Plays an explicit list of tracks (e.g. a cross-filtered genre + decade selection). */
-    fun playTracks(tracks: List<com.jimboyo.localbeat.library.Track>, shuffled: Boolean = false) {
+    fun playTracks(tracks: List<com.jimboyo.localbeat.library.Track>, shuffled: Boolean = false, startIndex: Int = 0) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         c.shuffleModeEnabled = false
-        c.setMediaItems((if (shuffled) tracks.shuffled() else tracks).map { item(BrowseTree.TRACK + it.id) }, 0, 0L)
+        val start = if (shuffled) 0 else startIndex.coerceIn(0, tracks.lastIndex)
+        c.setMediaItems((if (shuffled) tracks.shuffled() else tracks).map { item(BrowseTree.TRACK + it.id) }, start, 0L)
         c.prepare()
         c.play()
     }

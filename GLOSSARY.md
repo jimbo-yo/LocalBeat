@@ -26,10 +26,13 @@ _Avoid_: Broad genre (on screen)
 A specific style within a genre (e.g. Jangle pop within Rock).
 
 **Mood**:
-A feeling tag on an album (e.g. Driving, Mellow), written by Studio's AI Genres & Moods tool.
+A feeling tag on a song (e.g. Driving, Mellow), written by Studio's AI Genres & Moods tool.
+
+**Occasion**:
+A setting or activity tag on a song (e.g. Dinner Party, Road Trip, Walking in the Woods), written by Studio's AI Genres & Moods tool.
 
 **Decade**:
-The ten years an album was first released in, by original release year (e.g. 1980s).
+The ten years a song (or its album) was first released in, by original release year (e.g. 1980s).
 
 **CD rip**:
 An album ripped from CD and verified; every other album is an older copy or unknown.
@@ -41,7 +44,7 @@ _Avoid_: Verified FLAC, CD RIP (all caps)
 One of the four shared ways into the library: Explore, Library, Playlists, Search. Each surface shows them in its own form.
 
 **Explore**:
-The entry point for discovering music: Shuffle all, Random album, Recently added, Moods, Genres, Decades.
+The entry point for discovering music: Shuffle all, Random album, Recently added, Moods, Occasions, Genres, Decades and Christmas. Christmas songs are excluded from Shuffle all and normal views unless selected or explicitly included.
 _Avoid_: Browse, Quick Play
 
 **Library**:
@@ -55,7 +58,7 @@ _Avoid_: Newest, Recently Added
 A named, ordered list of songs, belonging to a user and stored on the music server (or only on the phone when there is no server).
 
 **Search**:
-The entry point that finds moods, genres, decades, playlists, artists, albums and songs by typed words.
+The entry point that finds moods, occasions, genres, decades, playlists, artists, albums and songs by typed words.
 
 ## Playing
 

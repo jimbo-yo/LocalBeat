@@ -15,12 +15,15 @@ object Search {
         val albums: List<Album>,
         val tracks: List<Track>,
         val moods: List<AlbumGroup> = emptyList(),
+        val occasions: List<AlbumGroup> = emptyList(),
         val genres: List<AlbumGroup> = emptyList(),
         val decades: List<AlbumGroup> = emptyList(),
+        val christmas: AlbumGroup? = null,
         val playlists: List<Playlist> = emptyList(),
     ) {
         val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty() &&
-            moods.isEmpty() && genres.isEmpty() && decades.isEmpty() && playlists.isEmpty()
+            moods.isEmpty() && occasions.isEmpty() && genres.isEmpty() && decades.isEmpty() &&
+            christmas == null && playlists.isEmpty()
     }
 
     fun run(query: String, lib: Library, playlists: List<Playlist> = emptyList(), limit: Int = 200): Results {
@@ -35,13 +38,16 @@ object Search {
                     if (a.year > 0) append(' ').append(a.year).append(' ').append(a.decadeLabel)
                     a.genres.forEach { append(' ').append(it) }
                     a.moods.forEach { append(' ').append(it) }
+                    a.occasions.forEach { append(' ').append(it) }
                 }
                 a.title to tags
             },
             tracks = ranked(lib.tracks, q, words, limit) { it.title to "${it.artist} ${it.filedUnder} ${it.album}" },
             moods = ranked(lib.moods, q, words, limit) { it.name to "" },
+            occasions = ranked(lib.occasions, q, words, limit) { it.name to "" },
             genres = ranked(lib.genres, q, words, limit) { it.name to "" },
             decades = ranked(lib.decades, q, words, limit) { it.name to it.name.removePrefix("19").removePrefix("20") },
+            christmas = lib.christmas?.takeIf { score("Christmas", "holiday xmas", q, words) > 0 },
             playlists = ranked(playlists, q, words, limit) { it.name to it.owner },
         )
     }

@@ -71,7 +71,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
             query, { ui.searchQuery = it },
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),
             singleLine = true,
-            placeholder = { Text("Albums, artists, moods, genres, songs") },
+            placeholder = { Text("Albums, artists, moods, occasions, genres, songs") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = { ui.searchQuery = ""; focus.requestFocus() }) { Icon(Icons.Default.Clear, "Clear") }
@@ -81,7 +81,10 @@ fun SearchScreen(ui: Ui, lib: Library) {
         )
         val r = results
         val topMoods = remember(lib) {
-            lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.albums.size }.thenBy { SortKey.of(it.name) }).take(6)
+            lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) }).take(6)
+        }
+        val topOccasions = remember(lib) {
+            lib.occasions.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) }).take(6)
         }
         val topGenres = remember(lib) {
             lib.broadGenres.sortedWith(compareByDescending<BroadGenreGroup> { it.albums.size }.thenBy { SortKey.of(it.name) }).take(6)
@@ -89,7 +92,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
         LazyColumn(contentPadding = listPadding()) {
             when {
                 query.isBlank() -> {
-                    item(key = "hint") { Hint("Type a name, mood, genre, or decade: “driving”, “jangle pop”, “80s”, “springsteen thunder”.") }
+                    item(key = "hint") { Hint("Type a name, mood, occasion, genre, or decade: “driving”, “road trip”, “jangle pop”, “80s”, “springsteen thunder”.") }
                     if (topMoods.isNotEmpty()) {
                         item(key = "quick-moods-h") { Heading("Moods") }
                         item(key = "quick-moods") {
@@ -99,9 +102,26 @@ fun SearchScreen(ui: Ui, lib: Library) {
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 topMoods.forEach { m ->
-                                    TagChip("${m.name} (${m.albums.size})", isMood = true) {
+                                    TagChip("${m.name} (${m.tracks.size})", isMood = true) {
                                         keyboard?.hide()
                                         ui.open(Screen.MoodPage(m.id))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (topOccasions.isNotEmpty()) {
+                        item(key = "quick-occasions-h") { Heading("Occasions") }
+                        item(key = "quick-occasions") {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                topOccasions.forEach { o ->
+                                    TagChip("${o.name} (${o.tracks.size})", isMood = true) {
+                                        keyboard?.hide()
+                                        ui.open(Screen.OccasionPage(o.id))
                                     }
                                 }
                             }
@@ -138,9 +158,32 @@ fun SearchScreen(ui: Ui, lib: Library) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             r.moods.forEach { m ->
-                                TagChip("${m.name} (${m.albums.size})", isMood = true) {
+                                TagChip("${m.name} (${m.tracks.size})", isMood = true) {
                                     keyboard?.hide()
                                     ui.open(Screen.MoodPage(m.id))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (r.occasions.isNotEmpty() || r.christmas != null) {
+                    item(key = "h-occasions") { Heading(if (r.occasions.isNotEmpty()) "Occasions" else "Seasonal") }
+                    item(key = "occasions-chips") {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            r.occasions.forEach { o ->
+                                TagChip("${o.name} (${o.tracks.size})", isMood = true) {
+                                    keyboard?.hide()
+                                    ui.open(Screen.OccasionPage(o.id))
+                                }
+                            }
+                            r.christmas?.let { xmas ->
+                                TagChip("${xmas.name} (${xmas.tracks.size})", isMood = true) {
+                                    keyboard?.hide()
+                                    ui.open(Screen.ChristmasPage)
                                 }
                             }
                         }

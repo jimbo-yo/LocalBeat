@@ -8,7 +8,7 @@ import java.io.File
 
 /** The parsed library, saved between launches so startup doesn't re-read every file. */
 object LibraryCache {
-    private const val VERSION = 5 // 2: year prefers ORIGINALDATE; multi-value GENRE. 3: server songs. 4: mood tag. 5: CD rip
+    private const val VERSION = 6 // 2: year prefers ORIGINALDATE; multi-value GENRE. 3: server songs. 4: mood tag. 5: CD rip. 6: v2 song AI tags
     private const val MAX_TRACKS = 500_000
     private const val MAX_STRING_BYTES = 1024 * 1024
 
@@ -28,6 +28,8 @@ object LibraryCache {
                     genre = input.str(fileSize), musicBrainzAlbumId = input.str(fileSize), hasEmbeddedArt = input.readBoolean(),
                     serverSongId = input.str(fileSize), serverCoverArt = input.str(fileSize), mood = input.str(fileSize),
                     cdRip = input.readBoolean(),
+                    energy = input.str(fileSize), tempo = input.str(fileSize), vocal = input.str(fileSize),
+                    familiarity = input.str(fileSize), occasions = input.str(fileSize), songYear = input.readInt(),
                 )
             }
         }
@@ -49,6 +51,8 @@ object LibraryCache {
                     out.str(t.genre); out.str(t.musicBrainzAlbumId); out.writeBoolean(t.hasEmbeddedArt)
                     out.str(t.serverSongId); out.str(t.serverCoverArt); out.str(t.mood)
                     out.writeBoolean(t.cdRip)
+                    out.str(t.energy); out.str(t.tempo); out.str(t.vocal)
+                    out.str(t.familiarity); out.str(t.occasions); out.writeInt(t.songYear)
                 }
             }
             if (!tmp.renameTo(file)) tmp.delete()

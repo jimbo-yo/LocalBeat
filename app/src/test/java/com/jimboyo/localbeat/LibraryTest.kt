@@ -307,4 +307,69 @@ class LibraryTest {
         val albumIdx = hits.indexOfFirst { it.startsWith(com.jimboyo.localbeat.playback.BrowseTree.ALBUM) }
         assert(plIdx in 0 until artistIdx && artistIdx < albumIdx) { "Expected playlist before artist before album, got $hits" }
     }
+
+    @Test
+    fun v2SongLevelGroupingChristmasExclusionAndCache() {
+        val tRock = track("Comp/Hits/01.opus", "Highway Song", "Band A", "Mixed Hits", 2001, "Rock; Classic Rock", "Driving", n = 1)
+            .copy(albumArtist = "Various Artists", energy = "High", tempo = "Fast", vocal = "Vocal", familiarity = "Hit", occasions = "Road Trip", songYear = 1978)
+        val tPop = track("Comp/Hits/02.opus", "Neon Dreams", "Artist B", "Mixed Hits", 2001, "Pop; Synth Pop", "Mellow", n = 2)
+            .copy(albumArtist = "Various Artists", energy = "Low", tempo = "Slow", vocal = "Vocal", familiarity = "Deep cut", occasions = "Late Night", songYear = 1984)
+        val tXmas = track("Jazz/Holiday/01.opus", "Silent Night", "Jazz Trio", "Holiday Jazz", 1995, "Jazz; Vocal Jazz; Christmas", "Warm", n = 1)
+            .copy(energy = "Low", tempo = "Slow", vocal = "Instrumental", familiarity = "Hit", occasions = "Dinner Party")
+
+        val allTracks = listOf(tRock, tPop, tXmas)
+
+        // Default: Christmas excluded from normal views & Shuffle all, but available in lib.christmas.
+        val libDefault = Library(allTracks)
+        assertEquals(listOf("Pop", "Rock"), libDefault.broadGenres.map { it.name })
+        assertEquals(listOf("Highway Song"), libDefault.broadGenreByName("Rock")!!.tracks.map { it.title })
+        assertEquals(listOf("Neon Dreams"), libDefault.broadGenreByName("Pop")!!.tracks.map { it.title })
+        assertEquals(listOf("Highway Song"), libDefault.moodByName("Driving")!!.tracks.map { it.title })
+        assertEquals(listOf("Highway Song"), libDefault.occasionByName("Road Trip")!!.tracks.map { it.title })
+        assertNull(libDefault.broadGenreByName("Jazz"))
+        assertNull(libDefault.moodByName("Warm"))
+        assertNull(libDefault.occasionByName("Dinner Party"))
+        assertEquals(listOf("1970s", "1980s"), libDefault.decades.map { it.name })
+        assertEquals(listOf("Highway Song"), libDefault.decade("d1970")!!.tracks.map { it.title })
+        assertEquals(listOf("Neon Dreams"), libDefault.decade("d1980")!!.tracks.map { it.title })
+        assertEquals(listOf("Silent Night"), libDefault.christmas!!.tracks.map { it.title })
+        assertEquals(setOf("Highway Song", "Neon Dreams"), libDefault.shuffleAllTracks.map { it.title }.toSet())
+
+        // With includeChristmas = true: Christmas song joins Jazz/Warm/Dinner Party/1990s/Shuffle all,
+        // while "Christmas" still stays cross-cutting (never a broad genre).
+        val libWithXmas = Library(allTracks, includeChristmas = true)
+        assertEquals(listOf("Jazz", "Pop", "Rock"), libWithXmas.broadGenres.map { it.name })
+        assertEquals(listOf("Silent Night"), libWithXmas.broadGenreByName("Jazz")!!.tracks.map { it.title })
+        assertEquals(listOf("Silent Night"), libWithXmas.occasionByName("Dinner Party")!!.tracks.map { it.title })
+        assertEquals(3, libWithXmas.shuffleAllTracks.size)
+
+        // BrowseTree queues matching songs only + voice resolves Occasions & Christmas.
+        val tree = com.jimboyo.localbeat.playback.BrowseTree(null, { emptyList() })
+        val driving = libDefault.moodByName("Driving")!!
+        val roadTrip = libDefault.occasionByName("Road Trip")!!
+        assertEquals(listOf("Highway Song"), tree.tracksFor(com.jimboyo.localbeat.playback.BrowseTree.MOOD + driving.id, libDefault)!!.map { it.title })
+        assertEquals(listOf("Highway Song"), tree.tracksFor(com.jimboyo.localbeat.playback.BrowseTree.OCCASION + roadTrip.id, libDefault)!!.map { it.title })
+        assertEquals(listOf("Silent Night"), tree.tracksFor(com.jimboyo.localbeat.playback.BrowseTree.CHRISTMAS, libDefault)!!.map { it.title })
+        assertEquals(setOf("Highway Song", "Neon Dreams"), tree.tracksFor(com.jimboyo.localbeat.playback.BrowseTree.SHUFFLE_ALL, libDefault)!!.map { it.title }.toSet())
+
+        fun voiceReq(q: String) = androidx.media3.common.MediaItem.Builder()
+            .setRequestMetadata(androidx.media3.common.MediaItem.RequestMetadata.Builder().setSearchQuery(q).build())
+            .build()
+        assertEquals(listOf("Highway Song"), tree.resolve(voiceReq("road trip music"), libDefault).tracks.map { it.title })
+        assertEquals(listOf("Silent Night"), tree.resolve(voiceReq("christmas music"), libDefault).tracks.map { it.title })
+
+        // Search finds occasions and Christmas.
+        assertEquals(listOf("Road Trip"), com.jimboyo.localbeat.library.Search.run("road trip", libDefault).occasions.map { it.name })
+        assertEquals("Christmas", com.jimboyo.localbeat.library.Search.run("christmas", libDefault).christmas?.name)
+
+        // LibraryCache v6 round-trips all v2 fields cleanly.
+        val tmp = java.io.File.createTempFile("lb-cache-v6", ".bin")
+        try {
+            com.jimboyo.localbeat.library.LibraryCache.write(tmp, allTracks)
+            val read = com.jimboyo.localbeat.library.LibraryCache.read(tmp)!!
+            assertEquals(allTracks, read)
+        } finally {
+            tmp.delete()
+        }
+    }
 }
