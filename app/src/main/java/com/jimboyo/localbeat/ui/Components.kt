@@ -239,7 +239,7 @@ fun PlayButtons(
 @Composable
 fun AlbumTile(
     album: Album, subtitle: String, actions: List<Action>, showMenuButton: Boolean = true,
-    /** Title lines; above 1 the tile reserves them all, so tiles in a row line up. */
+    /** Up to this many title lines; the subtitle follows the title directly. */
     titleLines: Int = 1,
     /** Mark music-server albums with a cloud; false marks only kept ones. */
     showCloud: Boolean = true,
@@ -251,7 +251,7 @@ fun AlbumTile(
             AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f), maxPx = 600, cornerRadius = 8.dp)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = titleLines, minLines = titleLines, overflow = TextOverflow.Ellipsis)
+                    Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         KeepMark(album.tracks, Modifier.padding(end = 4.dp), showCloud)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -378,4 +378,5 @@ fun duration(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
-fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
+/** "1 album", "5,895 songs" (digits grouped the locale's way). */
+fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "${"%,d".format(n)} ${word}s"

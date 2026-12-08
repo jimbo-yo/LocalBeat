@@ -3,7 +3,11 @@
 package com.jimboyo.localbeat.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -28,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
@@ -38,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,10 +53,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jimboyo.localbeat.library.Album
@@ -76,8 +84,6 @@ private const val GENRE_ROW_LIMIT = 12
 /** A decade needs this many albums to stand alone at the start of the Decades row. */
 private const val DENSE_DECADE_ALBUMS = 3
 
-private val COVER_CARD_WIDTH = 132.dp
-
 /**
  * Explore, the entry point for discovering music: Shuffle all, Random album,
  * Recently added, then one row each of Moods, Occasions (with Christmas), Genres and Decades,
@@ -96,7 +102,7 @@ fun ExploreScreen(ui: Ui, lib: Library) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
     ) {
         item(key = "overview") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -105,7 +111,7 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                     if (onPhone) append(" · On this phone")
                 }
                 Text(stats, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 // Wraps rather than squeezing a label onto two lines at large text sizes.
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -153,21 +159,22 @@ fun ExploreScreen(ui: Ui, lib: Library) {
             if (moods.isEmpty()) {
                 EmptyHint("Moods appear when your songs have MOOD tags. LocalBeat Studio's AI Genres & Moods can add them.")
             } else {
-                ChipRow(moods.first().id) {
-                    items(moods, key = { it.id }) { mood -> MoodChip(mood) { ui.open(Screen.MoodPage(mood.id)) } }
-                }
+                ChipRows(moods.first().id, moods.map { mood -> @Composable { MoodChip(mood) { ui.open(Screen.MoodPage(mood.id)) } } })
             }
         }
 
         if (occasions.isNotEmpty() || lib.christmas != null) {
             sectionHeader("occasions", "Occasions", seeAll = occasions.isNotEmpty()) { ui.open(Screen.ExploreAllPage(ExploreSection.OCCASIONS)) }
             item(key = "occasions-row") {
-                ChipRow(if (christmasFirst && lib.christmas != null) "xmas" else occasions.firstOrNull()?.id) {
-                    val xmas = lib.christmas
-                    if (xmas != null && christmasFirst) item(key = "xmas") { ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
-                    items(occasions, key = { it.id }) { occ -> OccasionChip(occ) { ui.open(Screen.OccasionPage(occ.id)) } }
-                    if (xmas != null && !christmasFirst) item(key = "xmas") { ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
+                val xmas = lib.christmas
+                val xmasChip: (@Composable () -> Unit)? = xmas?.let { x -> @Composable { ChristmasChip(x) { ui.open(Screen.ChristmasPage) } } }
+                val occasionChips = occasions.map { occ -> @Composable { OccasionChip(occ) { ui.open(Screen.OccasionPage(occ.id)) } } }
+                val chips = when {
+                    xmasChip == null -> occasionChips
+                    christmasFirst -> listOf(xmasChip) + occasionChips
+                    else -> occasionChips + xmasChip
                 }
+                ChipRows(if (christmasFirst && xmas != null) "xmas" else occasions.firstOrNull()?.id, chips)
             }
         }
 
@@ -176,13 +183,17 @@ fun ExploreScreen(ui: Ui, lib: Library) {
             if (genres.isEmpty()) {
                 EmptyHint("Albums with genre tags will appear here.")
             } else {
-                LazyRow(
-                    state = rememberRowState(genres.first().id),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(genres.take(GENRE_ROW_LIMIT), key = { "bg-" + it.id }) { bg ->
-                        GenreCard(bg) { ui.openGenre(lib, bg.id) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // Two cards and part of the third show, so the row says it scrolls.
+                    val cardWidth = ((maxWidth - 16.dp - 24.dp) / 2.7f).coerceIn(110.dp, 160.dp)
+                    LazyRow(
+                        state = rememberRowState(genres.first().id),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(genres.take(GENRE_ROW_LIMIT), key = { "bg-" + it.id }) { bg ->
+                            GenreCard(bg, cardWidth) { ui.openGenre(lib, bg.id) }
+                        }
                     }
                 }
             }
@@ -198,8 +209,8 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                 ) {
                     decades.earlier?.let { earlier ->
                         item(key = "earlier") {
-                            DecadeCard(earlier.label, earlier.albumCount, earlier.cover) {
-                                ui.open(Screen.ExploreAllPage(ExploreSection.DECADES))
+                            DecadeCard(earlier.label, earlier.albums.size, earlier.cover) {
+                                ui.open(Screen.ExploreAllPage(ExploreSection.DECADES, openEarlier = true))
                             }
                         }
                     }
@@ -214,7 +225,7 @@ fun ExploreScreen(ui: Ui, lib: Library) {
 
 /** A See all page: every mood, occasion, genre or decade. */
 @Composable
-fun ExploreAllPage(ui: Ui, lib: Library, section: ExploreSection) {
+fun ExploreAllPage(ui: Ui, lib: Library, section: ExploreSection, openEarlier: Boolean = false) {
     when (section) {
         ExploreSection.MOODS -> ChipPage(
             caption = "The number is how many songs have each mood.",
@@ -232,23 +243,91 @@ fun ExploreAllPage(ui: Ui, lib: Library, section: ExploreSection) {
             lib.christmas?.let { xmas -> ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
         }
         ExploreSection.GENRES -> AllGenres(ui, lib)
-        ExploreSection.DECADES -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        ) {
-            item {
-                // Two equal columns, so the cards line up like a calendar of decades.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    maxItemsInEachRow = 2,
-                ) {
-                    lib.decades.forEach { d ->
-                        DecadeCard(d.name, d.albums.size, coverAlbum(d.albums), Modifier.weight(1f)) { ui.open(Screen.DecadePage(d.id)) }
-                    }
-                    if (lib.decades.size % 2 == 1) Spacer(Modifier.weight(1f))
+        ExploreSection.DECADES -> AllDecades(ui, lib, openEarlier)
+    }
+}
+
+/**
+ * Every decade in two equal columns. Sparse early decades fold into one "Before …" card, as in
+ * Explore's row; opening it lists their albums in place ([openEarlier]: open from the start).
+ */
+@Composable
+private fun AllDecades(ui: Ui, lib: Library, openEarlier: Boolean) {
+    val row = remember(lib) { DecadeRow.of(lib.decades) }
+    var open by rememberSaveable { mutableStateOf(openEarlier) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        row.earlier?.let { earlier ->
+            item(key = "earlier") { EarlierCard(earlier, open) { open = !open } }
+            if (open) {
+                items(earlier.albums, key = { "early-" + it.id }) { album ->
+                    EarlyAlbumRow(album) { ui.open(Screen.AlbumPage(album.id)) }
                 }
             }
+        }
+        item(key = "grid") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                maxItemsInEachRow = 2,
+            ) {
+                row.shown.forEach { d ->
+                    DecadeCard(d.name, d.albums.size, coverAlbum(d.albums), Modifier.weight(1f)) { ui.open(Screen.DecadePage(d.id)) }
+                }
+                if (row.shown.size % 2 == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The folded early decades, full width above the grid; tapping shows or hides their albums. */
+@Composable
+private fun EarlierCard(earlier: DecadeRow.Earlier, open: Boolean, onToggle: () -> Unit) {
+    Surface(
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = "${earlier.label}, ${earlier.span}, ${plural(earlier.albums.size, "album")}, ${if (open) "shown" else "hidden"}"
+        },
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            AlbumArt(earlier.cover, Modifier.size(44.dp), maxPx = 150)
+            Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
+                Text(earlier.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    "${earlier.span} · ${plural(earlier.albums.size, "album")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun EarlyAlbumRow(album: Album, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumArt(album, Modifier.size(44.dp), maxPx = 150)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(album.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                album.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -303,7 +382,9 @@ private fun AllGenres(ui: Ui, lib: Library) {
 
 /** The Decades row: sparse early decades (one classical compilation can reach back centuries) fold into one card. */
 private class DecadeRow(val earlier: Earlier?, val shown: List<AlbumGroup>) {
-    class Earlier(val label: String, val albumCount: Int, val cover: Album?)
+    class Earlier(val label: String, val span: String, val albums: List<Album>) {
+        val cover: Album? get() = coverAlbum(albums)
+    }
 
     companion object {
         fun of(decades: List<AlbumGroup>): DecadeRow {
@@ -312,7 +393,8 @@ private class DecadeRow(val earlier: Earlier?, val shown: List<AlbumGroup>) {
             if (firstDense < 2) return DecadeRow(null, decades)
             val sparse = decades.subList(0, firstDense)
             val albums = sparse.flatMap { it.albums }.distinctBy { it.id }
-            return DecadeRow(Earlier("Before ${decades[firstDense].name.removeSuffix("s")}", albums.size, coverAlbum(albums)), decades.drop(firstDense))
+            val span = "${sparse.first().name}–${sparse.last().name}"
+            return DecadeRow(Earlier("Before ${decades[firstDense].name.removeSuffix("s")}", span, albums), decades.drop(firstDense))
         }
     }
 }
@@ -326,7 +408,7 @@ private fun byAlbumCount(groups: List<BroadGenreGroup>) =
 private fun LazyListScope.sectionHeader(key: String, title: String, seeAll: Boolean, onSeeAll: () -> Unit) {
     item(key = "$key-header") {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 24.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -354,14 +436,38 @@ private fun rememberRowState(firstKey: String?): LazyListState {
     return state
 }
 
+/**
+ * Chips in two staggered rows that scroll together: the rows end at different places, so a
+ * chip is always cut off at the edge and the row reads as one that scrolls. Short lists only
+ * (moods, occasions): every chip is composed.
+ */
 @Composable
-private fun ChipRow(firstKey: String?, content: LazyListScope.() -> Unit) {
-    LazyRow(
-        state = rememberRowState(firstKey),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        content = content,
-    )
+private fun ChipRows(firstKey: String?, chips: List<@Composable () -> Unit>) {
+    val state = rememberRowScroll(firstKey)
+    Column(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(state).padding(horizontal = 16.dp),
+        // No extra gap: each chip's 48dp touch target already leaves 8dp between the rows.
+    ) {
+        for (row in 0..1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                chips.forEachIndexed { i, chip -> if (i % 2 == row) chip() }
+            }
+        }
+    }
+}
+
+/** [rememberRowState] for a plain scrolling row. */
+@Composable
+private fun rememberRowScroll(firstKey: String?): ScrollState {
+    val state = rememberScrollState()
+    var seen by rememberSaveable { mutableStateOf(firstKey) }
+    LaunchedEffect(firstKey) {
+        if (firstKey != seen) {
+            seen = firstKey
+            state.scrollTo(0)
+        }
+    }
+    return state
 }
 
 @Composable
@@ -376,7 +482,7 @@ private fun EmptyHint(text: String) {
 
 @Composable
 private fun RecentAlbumCard(ui: Ui, album: Album) {
-    Column(modifier = Modifier.width(140.dp)) {
+    Column(modifier = Modifier.width(128.dp)) {
         AlbumTile(album, album.artist, albumActions(ui, album), showMenuButton = false, titleLines = 2, showCloud = false) {
             ui.open(Screen.AlbumPage(album.id))
         }
@@ -391,7 +497,7 @@ private fun CountChip(name: String, songs: Int, container: Color, content: Color
         shape = RoundedCornerShape(14.dp),
         color = container,
         contentColor = content,
-        modifier = Modifier.minimumInteractiveComponentSize().semantics { contentDescription = "$name, ${plural(songs, "song")}" },
+        modifier = Modifier.semantics { contentDescription = "$name, ${plural(songs, "song")}" },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -399,7 +505,7 @@ private fun CountChip(name: String, songs: Int, container: Color, content: Color
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            Text("$songs", style = MaterialTheme.typography.labelMedium.tabular(), color = count, maxLines = 1)
+            Text("%,d".format(songs), style = MaterialTheme.typography.labelMedium.tabular(), color = count, maxLines = 1)
         }
     }
 }
@@ -423,11 +529,34 @@ private fun ChristmasChip(xmas: AlbumGroup, onClick: () -> Unit) {
     CountChip("Christmas", xmas.tracks.size, c.surfaceContainerHigh, c.onSurface, c.onSurfaceVariant, onClick)
 }
 
-/** A genre in Explore's row: cover, name and album count, like the Recently added tiles. */
+/**
+ * A genre in Explore's row: four covers from different artists in a square, so it reads as a
+ * genre rather than one album (one cover when there aren't four), then the name and album count.
+ */
 @Composable
-private fun GenreCard(bg: BroadGenreGroup, onClick: () -> Unit) {
-    Column(Modifier.width(COVER_CARD_WIDTH).clickable(onClick = onClick)) {
-        AlbumArt(coverAlbum(bg.albums), Modifier.size(COVER_CARD_WIDTH), maxPx = 400, cornerRadius = 8.dp)
+private fun GenreCard(bg: BroadGenreGroup, width: Dp, onClick: () -> Unit) {
+    val covers = remember(bg) {
+        bg.albums.filter { a -> a.tracks.any { it.hasEmbeddedArt } }.distinctBy { SortKey.of(it.artist) }.take(4)
+    }
+    Column(
+        Modifier.width(width)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        if (covers.size == 4) {
+            val gap = 2.dp
+            val cell = (width - gap) / 2
+            Column(Modifier.size(width).clip(RoundedCornerShape(8.dp)), verticalArrangement = Arrangement.spacedBy(gap)) {
+                for (r in 0..1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        for (c in 0..1) AlbumArt(covers[r * 2 + c], Modifier.size(cell), maxPx = 250, cornerRadius = 0.dp)
+                    }
+                }
+            }
+        } else {
+            AlbumArt(coverAlbum(bg.albums), Modifier.size(width), maxPx = 400, cornerRadius = 8.dp)
+        }
         Text(
             bg.name,
             style = MaterialTheme.typography.titleSmall,
