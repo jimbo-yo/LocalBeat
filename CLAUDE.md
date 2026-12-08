@@ -161,10 +161,13 @@ copy for the suite; Studio points here). Use the glossary's words on screen.
   page
 - Bundled, selectable fonts (Musicolet's font was the main complaint):
   Figtree (default), Inter, Nunito Sans, Atkinson Hyperlegible Next
-- Light / dark / follow-system theme; colours **Prism** (default since 0.9,
-  2026-11-11: the LocalBeat suite look shared with LocalBeat Studio, `ui/Theme.kt`
-  `Prism`, keep in step with LocalBeatStudio `gui/src/theme.rs`) or Material
-  You from the wallpaper (Settings > Colours)
+- Light / dark / follow-system theme; colours **Listening Room** (default
+  since 0.9.34, 2026-12-08, replacing Prism, which the user disliked: walnut
+  ground, felt-green player strip and bottom bar, brass only on play actions
+  and what is playing, no gradients; `ui/Theme.kt` `Room`, keep in step with
+  LocalBeatStudio `gui/src/theme.rs`; direction contract in
+  `.impeccable/surfaces/`) or Material You from the wallpaper (Settings >
+  Colours)
 - Big cover art (two-column album grid)
 - Queues, playlists (create **and share**: .m3u8 with paths relative to
   Music/), genres and decades; the playing song is marked with animated bars

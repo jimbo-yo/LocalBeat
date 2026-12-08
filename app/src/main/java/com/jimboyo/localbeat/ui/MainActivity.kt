@@ -100,8 +100,10 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
             // Status and navigation bar icons follow the app's light/dark choice, not just the system's.
-            LaunchedEffect(dark) {
-                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            // Listening Room puts both bars on dark felt in either mode, so its icons are always light.
+            val darkBars = dark || colors == com.jimboyo.localbeat.ColorStyle.ROOM
+            LaunchedEffect(darkBars) {
+                val style = if (darkBars) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(style, style)
             }
             LocalBeatTheme(mode, colors, font) {

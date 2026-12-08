@@ -1,0 +1,619 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T15:07:25.171Z",
+  "title": "Design System: LocalBeat",
+  "extensions": {
+    "colorMeta": {
+      "walnut": {
+        "role": "neutral",
+        "displayName": "Walnut",
+        "canonical": "#1C1612",
+        "tonalRamp": [
+          "#0D0B09",
+          "#272321",
+          "#443F3B",
+          "#635C58",
+          "#837C77",
+          "#A39D99",
+          "#C8C3C0",
+          "#F1EEEC"
+        ]
+      },
+      "walnut-deep": {
+        "role": "neutral",
+        "displayName": "Deep Walnut",
+        "canonical": "#15100C",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262321",
+          "#433F3B",
+          "#625C58",
+          "#827C77",
+          "#A39D99",
+          "#C7C3C0",
+          "#F0EEEC"
+        ]
+      },
+      "walnut-raised": {
+        "role": "neutral",
+        "displayName": "Raised Walnut",
+        "canonical": "#261E18",
+        "tonalRamp": [
+          "#0D0B09",
+          "#272320",
+          "#453E3A",
+          "#645C56",
+          "#857B74",
+          "#A59D97",
+          "#C9C3BE",
+          "#F1EEEB"
+        ]
+      },
+      "walnut-high": {
+        "role": "neutral",
+        "displayName": "High Walnut",
+        "canonical": "#2D241D",
+        "tonalRamp": [
+          "#0D0B09",
+          "#28231F",
+          "#453E39",
+          "#655C55",
+          "#857B73",
+          "#A59D96",
+          "#C9C3BE",
+          "#F2EEEA"
+        ]
+      },
+      "walnut-hairline": {
+        "role": "neutral",
+        "displayName": "Walnut Hairline",
+        "canonical": "#3A3029",
+        "tonalRamp": [
+          "#0D0B09",
+          "#28231F",
+          "#453E39",
+          "#655B55",
+          "#867B73",
+          "#A69C96",
+          "#CAC3BE",
+          "#F2EDEA"
+        ]
+      },
+      "walnut-outline": {
+        "role": "neutral",
+        "displayName": "Walnut Outline",
+        "canonical": "#6E6256",
+        "tonalRamp": [
+          "#0D0B08",
+          "#28231E",
+          "#463E36",
+          "#665C51",
+          "#877B6F",
+          "#A69D93",
+          "#CAC3BB",
+          "#F2EEE9"
+        ]
+      },
+      "oak": {
+        "role": "neutral",
+        "displayName": "Pale Oak",
+        "canonical": "#F3EFE8",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#252421",
+          "#423F3C",
+          "#605D58",
+          "#807D77",
+          "#A19E99",
+          "#C6C4C0",
+          "#EFEEEC"
+        ]
+      },
+      "oak-card": {
+        "role": "neutral",
+        "displayName": "Oak Card",
+        "canonical": "#FBF9F5",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#252422",
+          "#41403D",
+          "#5F5D5A",
+          "#7F7D7A",
+          "#A09E9B",
+          "#C5C4C2",
+          "#EFEEED"
+        ]
+      },
+      "oak-raised": {
+        "role": "neutral",
+        "displayName": "Raised Oak",
+        "canonical": "#E9E3DA",
+        "tonalRamp": [
+          "#0C0B09",
+          "#262420",
+          "#433F3A",
+          "#615D56",
+          "#817C75",
+          "#A29E97",
+          "#C7C4BF",
+          "#F0EEEB"
+        ]
+      },
+      "oak-hairline": {
+        "role": "neutral",
+        "displayName": "Oak Hairline",
+        "canonical": "#D8D0C4",
+        "tonalRamp": [
+          "#0D0B08",
+          "#27241F",
+          "#443F38",
+          "#635D53",
+          "#837C72",
+          "#A39E95",
+          "#C8C3BD",
+          "#F1EEEA"
+        ]
+      },
+      "cream": {
+        "role": "neutral",
+        "displayName": "Cream",
+        "canonical": "#EDE6DA",
+        "tonalRamp": [
+          "#0C0B08",
+          "#26241F",
+          "#433F38",
+          "#625D54",
+          "#827C72",
+          "#A39E95",
+          "#C7C4BD",
+          "#F0EEEA"
+        ]
+      },
+      "dust": {
+        "role": "neutral",
+        "displayName": "Dust",
+        "canonical": "#A39887",
+        "tonalRamp": [
+          "#0D0B07",
+          "#28231C",
+          "#453F34",
+          "#655C4E",
+          "#867C6C",
+          "#A59D90",
+          "#C9C3B9",
+          "#F2EEE8"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1F1A15",
+        "tonalRamp": [
+          "#0C0B09",
+          "#262321",
+          "#433F3B",
+          "#625D57",
+          "#827C76",
+          "#A29D98",
+          "#C7C3C0",
+          "#F0EEEC"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#6B6156",
+        "tonalRamp": [
+          "#0D0B08",
+          "#28231E",
+          "#453E37",
+          "#655C52",
+          "#857B71",
+          "#A59D94",
+          "#C9C3BC",
+          "#F2EEE9"
+        ]
+      },
+      "felt": {
+        "role": "primary",
+        "displayName": "Turntable Felt",
+        "canonical": "#2E4636",
+        "tonalRamp": [
+          "#070D09",
+          "#1C2720",
+          "#344439",
+          "#4E6455",
+          "#6C8473",
+          "#90A496",
+          "#B9C9BE",
+          "#E8F1EA"
+        ]
+      },
+      "felt-deep": {
+        "role": "primary",
+        "displayName": "Deep Felt",
+        "canonical": "#24382B",
+        "tonalRamp": [
+          "#070D09",
+          "#1D2720",
+          "#36443A",
+          "#506356",
+          "#6E8375",
+          "#92A498",
+          "#BBC8BF",
+          "#E9F1EB"
+        ]
+      },
+      "felt-text": {
+        "role": "primary",
+        "displayName": "Felt Text",
+        "canonical": "#B9C4B6",
+        "tonalRamp": [
+          "#0A0C09",
+          "#212520",
+          "#3C423A",
+          "#586156",
+          "#778174",
+          "#99A197",
+          "#C0C6BE",
+          "#ECF0EB"
+        ]
+      },
+      "brass": {
+        "role": "primary",
+        "displayName": "Brass",
+        "canonical": "#C9A04E",
+        "tonalRamp": [
+          "#130900",
+          "#312100",
+          "#543B00",
+          "#785701",
+          "#9B7729",
+          "#B89A61",
+          "#D8C197",
+          "#FBEDD3"
+        ]
+      },
+      "brass-dark": {
+        "role": "primary",
+        "displayName": "Dark Brass",
+        "canonical": "#7E5B12",
+        "tonalRamp": [
+          "#120900",
+          "#302103",
+          "#523B0F",
+          "#76581D",
+          "#99773B",
+          "#B69A6B",
+          "#D6C19E",
+          "#FAEDD7"
+        ]
+      },
+      "sage": {
+        "role": "secondary",
+        "displayName": "Sage",
+        "canonical": "#9CC2A5",
+        "tonalRamp": [
+          "#060E07",
+          "#19281D",
+          "#2F4635",
+          "#48664F",
+          "#65876E",
+          "#8BA791",
+          "#B6CABA",
+          "#E6F2E8"
+        ]
+      },
+      "moss": {
+        "role": "secondary",
+        "displayName": "Moss",
+        "canonical": "#262A21",
+        "tonalRamp": [
+          "#0A0C09",
+          "#232520",
+          "#3E413A",
+          "#5B5F56",
+          "#7B7F75",
+          "#9CA098",
+          "#C2C5BF",
+          "#EDEFEB"
+        ]
+      },
+      "moss-light": {
+        "role": "secondary",
+        "displayName": "Light Moss",
+        "canonical": "#E4E9E0",
+        "tonalRamp": [
+          "#0A0C0A",
+          "#232521",
+          "#3E413C",
+          "#5B5F58",
+          "#7B7F77",
+          "#9CA099",
+          "#C2C5C0",
+          "#EDEFEC"
+        ]
+      },
+      "clay": {
+        "role": "tertiary",
+        "displayName": "Clay",
+        "canonical": "#D9937A",
+        "tonalRamp": [
+          "#160703",
+          "#371B11",
+          "#5C3324",
+          "#844D39",
+          "#A96B55",
+          "#C5907E",
+          "#E2BAAC",
+          "#FFE8DF"
+        ]
+      },
+      "clay-dark": {
+        "role": "tertiary",
+        "displayName": "Dark Clay",
+        "canonical": "#9A4B30",
+        "tonalRamp": [
+          "#180502",
+          "#3B190D",
+          "#622F1E",
+          "#8C4730",
+          "#B2664C",
+          "#CD8C77",
+          "#E9B7A7",
+          "#FFE7DC"
+        ]
+      },
+      "ok": {
+        "role": "neutral",
+        "displayName": "OK",
+        "canonical": "#7FB58C",
+        "tonalRamp": [
+          "#030E06",
+          "#132A19",
+          "#274830",
+          "#3D6949",
+          "#5A8B66",
+          "#82AA8B",
+          "#B0CDB6",
+          "#E2F4E5"
+        ]
+      },
+      "error": {
+        "role": "neutral",
+        "displayName": "Error",
+        "canonical": "#E5735F",
+        "tonalRamp": [
+          "#1B0301",
+          "#41120B",
+          "#6B261B",
+          "#993B2C",
+          "#C15A48",
+          "#DA8474",
+          "#F4B1A4",
+          "#FFE3DB"
+        ]
+      },
+      "error-light": {
+        "role": "neutral",
+        "displayName": "Error (light)",
+        "canonical": "#B3261E",
+        "tonalRamp": [
+          "#1E0000",
+          "#470906",
+          "#741A14",
+          "#A42C23",
+          "#CD4C3F",
+          "#E57B6E",
+          "#FDACA0",
+          "#FFE0D8"
+        ]
+      },
+      "brand-gold": {
+        "role": "brand",
+        "displayName": "Brand Gold",
+        "canonical": "#F2B33D",
+        "tonalRamp": [
+          "#160800",
+          "#371E00",
+          "#5C3700",
+          "#845200",
+          "#A87100",
+          "#C39647",
+          "#E1BF88",
+          "#FFEBCA"
+        ]
+      },
+      "brand-navy": {
+        "role": "brand",
+        "displayName": "Brand Navy",
+        "canonical": "#1B2A3A",
+        "tonalRamp": [
+          "#080C10",
+          "#1D252D",
+          "#36414D",
+          "#505F6F",
+          "#6F7F91",
+          "#92A0AF",
+          "#BBC5D1",
+          "#E9EFF6"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Song title on Now Playing."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headers, destination title, player strip title."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Summaries, artist lines, hints."
+      },
+      "body-small": {
+        "displayName": "Body small (tabular)",
+        "purpose": "Durations, track numbers, seek times."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons, chips, links."
+      },
+      "label-small": {
+        "displayName": "Label small",
+        "purpose": "Navigation labels, chip counts (tabular)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "drag-lift",
+        "value": "shadowElevation 8 (Compose graphicsLayer)",
+        "purpose": "Phone: the row being dragged to reorder. The only phone shadow."
+      },
+      {
+        "name": "studio-window",
+        "value": "0 10px 30px rgba(0,0,0,0.43)",
+        "purpose": "Studio floating windows only."
+      },
+      {
+        "name": "studio-popup",
+        "value": "0 6px 18px rgba(0,0,0,0.35)",
+        "purpose": "Studio menus and popups only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "strip-expand",
+        "value": "fadeIn 180ms / fadeOut 140ms",
+        "purpose": "Player strip to Now Playing crossfade."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Play Disc",
+      "kind": "button",
+      "refersTo": "play-disc",
+      "description": "The round play/pause button: solid brass, walnut glyph. 48dp in the strip, 76dp on Now Playing.",
+      "html": "<button class=\"ds-play\" aria-label=\"Play\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M8 5v14l11-7z\"/></svg></button>",
+      "css": ".ds-play{width:48px;height:48px;border-radius:50%;border:none;background:#C9A04E;color:#1C1612;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:filter .15s}.ds-play:hover{filter:brightness(1.08)}.ds-play:focus-visible{outline:2px solid #EDE6DA;outline-offset:2px}.ds-play:active{filter:brightness(.92)}"
+    },
+    {
+      "name": "Accent Pill (Shuffle all)",
+      "kind": "button",
+      "refersTo": "accent-pill",
+      "description": "The screen's one main play action: brass pill, 40dp tall.",
+      "html": "<button class=\"ds-pill\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z\"/></svg><span>Shuffle all</span></button>",
+      "css": ".ds-pill{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;height:40px;padding:0 22px 0 16px;border-radius:999px;border:none;background:#C9A04E;color:#1C1612;font-size:14px;font-weight:600;letter-spacing:.1px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;transition:filter .15s}.ds-pill:hover{filter:brightness(1.08)}.ds-pill:focus-visible{outline:2px solid #9CC2A5;outline-offset:2px}"
+    },
+    {
+      "name": "Outlined Button (Random album)",
+      "kind": "button",
+      "refersTo": "button-outlined",
+      "description": "Secondary action beside the accent pill: hairline outline, sage label.",
+      "html": "<button class=\"ds-outlined\">Random album</button>",
+      "css": ".ds-outlined{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;height:40px;padding:0 24px;border-radius:999px;border:1px solid #6E6256;background:transparent;color:#9CC2A5;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}.ds-outlined:hover{background:rgba(156,194,165,.08)}.ds-outlined:focus-visible{outline:2px solid #9CC2A5;outline-offset:2px}"
+    },
+    {
+      "name": "Mood Chip",
+      "kind": "chip",
+      "refersTo": "chip-mood",
+      "description": "Moss fill, sage hairline, tabular count.",
+      "html": "<button class=\"ds-chip-mood\">Driving <span class=\"ds-count\">1,228</span></button>",
+      "css": ".ds-chip-mood{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;padding:10px 14px;border-radius:14px;border:1px solid rgba(156,194,165,.4);background:#262A21;color:#EDE6DA;font-size:14px;font-weight:600;display:inline-flex;gap:6px;align-items:center;cursor:pointer}.ds-chip-mood .ds-count{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;opacity:.72}.ds-chip-mood:hover{background:#2E3428}.ds-chip-mood:focus-visible{outline:2px solid #9CC2A5;outline-offset:2px}"
+    },
+    {
+      "name": "Occasion Chip",
+      "kind": "chip",
+      "refersTo": "chip-occasion",
+      "description": "One walnut step up, no border: quieter than moods.",
+      "html": "<button class=\"ds-chip-occ\">Road Trip <span class=\"ds-count\">1,474</span></button>",
+      "css": ".ds-chip-occ{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;padding:10px 14px;border-radius:14px;border:none;background:#2D241D;color:#EDE6DA;font-size:14px;font-weight:600;display:inline-flex;gap:6px;align-items:center;cursor:pointer}.ds-chip-occ .ds-count{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:#A39887}.ds-chip-occ:hover{background:#362B23}.ds-chip-occ:focus-visible{outline:2px solid #9CC2A5;outline-offset:2px}"
+    },
+    {
+      "name": "Player Strip",
+      "kind": "custom",
+      "refersTo": "player-strip",
+      "description": "The felt band at the top of every screen, with a brass play disc and a 3dp brass progress line.",
+      "html": "<div class=\"ds-strip\"><div class=\"ds-strip-row\"><div class=\"ds-strip-art\"></div><div class=\"ds-strip-text\"><div class=\"ds-strip-title\">Fading Lights</div><div class=\"ds-strip-artist\">Genesis</div></div><button class=\"ds-strip-play\" aria-label=\"Play\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M8 5v14l11-7z\"/></svg></button><button class=\"ds-strip-next\" aria-label=\"Next\"><svg width=\"28\" height=\"28\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z\"/></svg></button></div><div class=\"ds-strip-track\"><div class=\"ds-strip-fill\"></div></div></div>",
+      "css": ".ds-strip{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;background:#2E4636;color:#EDE6DA;width:360px}.ds-strip-row{display:flex;align-items:center;padding:6px 4px 6px 8px;gap:10px}.ds-strip-art{width:52px;height:52px;border-radius:8px;background:#24382B}.ds-strip-text{flex:1;min-width:0}.ds-strip-title{font-size:16px;font-weight:600}.ds-strip-artist{font-size:14px;color:#B9C4B6}.ds-strip-play{width:48px;height:48px;border-radius:50%;border:none;background:#C9A04E;color:#1C1612;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}.ds-strip-play:hover{filter:brightness(1.08)}.ds-strip-play:focus-visible,.ds-strip-next:focus-visible{outline:2px solid #EDE6DA;outline-offset:2px}.ds-strip-next{background:none;border:none;color:#EDE6DA;width:48px;height:48px;cursor:pointer}.ds-strip-track{height:3px;background:#24382B}.ds-strip-fill{height:3px;width:38%;background:#C9A04E}"
+    },
+    {
+      "name": "Bottom Navigation",
+      "kind": "nav",
+      "refersTo": "nav-bar",
+      "description": "Felt bar in both modes; the active destination gets a brass pill.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item ds-active\" href=\"#\"><span class=\"ds-nav-ind\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M12 2a10 10 0 100 20 10 10 0 000-20zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19zM12 10.9a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z\"/></svg></span>Explore</a><a class=\"ds-nav-item\" href=\"#\"><span class=\"ds-nav-ind\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M15.5 14h-.79l-.28-.27a6.5 6.5 0 10-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0a4.5 4.5 0 110-9 4.5 4.5 0 010 9z\"/></svg></span>Search</a></nav>",
+      "css": ".ds-nav{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;display:flex;background:#2E4636;padding:12px 0 16px;width:360px}.ds-nav-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:#B9C4B6;text-decoration:none;font-size:12px;font-weight:500;letter-spacing:.5px}.ds-nav-ind{width:64px;height:32px;border-radius:999px;display:flex;align-items:center;justify-content:center;transition:background .2s}.ds-nav-item:hover .ds-nav-ind{background:rgba(237,230,218,.08)}.ds-nav-item:focus-visible{outline:2px solid #EDE6DA;outline-offset:2px}.ds-active{color:#EDE6DA}.ds-active .ds-nav-ind{background:#C9A04E;color:#1C1612}"
+    },
+    {
+      "name": "Link (See all)",
+      "kind": "button",
+      "refersTo": "link",
+      "description": "Sage text button; felt on the oak ground.",
+      "html": "<button class=\"ds-link\">See all</button>",
+      "css": ".ds-link{font-family: Figtree, Inter, 'Nunito Sans', sans-serif;background:none;border:none;color:#9CC2A5;font-size:14px;font-weight:600;padding:10px 12px;border-radius:999px;cursor:pointer}.ds-link:hover{background:rgba(156,194,165,.08)}.ds-link:focus-visible{outline:2px solid #9CC2A5;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Listening Room",
+    "overview": "LocalBeat is the room the records live in: a dark walnut ground, two fields of turntable felt, and brass only where music is playing or about to. The album art is the only thing allowed to be colourful; every other surface is wood, felt or metal, painted flat. The look is shared across the suite: the phone app (`ui/Theme.kt`, `object Room`) and LocalBeat Studio on the desktop (`gui/src/theme.rs`) carry the same values and must change together.\n\nColour owns regions instead of decorating components. The felt fields frame the screen at the top (the player strip, which is always there) and at the bottom (the navigation bar); between them the walnut ground holds covers, rows and chips. Light mode swaps walnut for pale oak but keeps both felt fields dark green, so the frame of the room never changes. Material You stays as an alternative colour scheme (Settings > Colours); with it, felt fields fall back to the wallpaper scheme and play colours to its primary.\n\nThe system refuses the music-app default of near-black with one neon accent and a rainbow gradient. Density is comfortable and glanceable: big covers, a 16dp gutter, two-row chip strips, fixed-width figures for every count and time.",
+    "keyCharacteristics": [
+      "Walnut ground (oak in light mode); felt green owns the player strip and bottom bar in both modes.",
+      "Brass means \"playing\": play disc, Shuffle all, progress, the playing row and its bars, the active navigation pill.",
+      "Sage is the interface accent: links, selection, headings' See all, switches, toggled controls.",
+      "Flat fills and hairline borders; no gradients, no glows.",
+      "Tabular figures on every count and duration.",
+      "Bundled, user-selectable fonts; Figtree by default."
+    ],
+    "rules": [
+      {
+        "name": "The Brass Means Playing Rule",
+        "body": "Brass appears only on play actions and on what is playing. If a brass element doesn't start, show or control playback (or mark the current destination in the nav), it is wrong. Sage takes the job.",
+        "section": "colors"
+      },
+      {
+        "name": "The Felt Frame Rule",
+        "body": "Felt green owns exactly two regions, the player strip and the bottom bar (Studio: sidebar and player bar), in both light and dark mode. It never becomes a card or button fill on the walnut ground.",
+        "section": "colors"
+      },
+      {
+        "name": "The Flat Room Rule",
+        "body": "Every fill is a single flat colour. No gradients, no glows, no tinted shadows.",
+        "section": "colors"
+      },
+      {
+        "name": "The Fixed Figures Rule",
+        "body": "Every number that counts or times something (song counts, durations, seek times, track numbers) uses tabular figures (`tnum`), so columns and changing times never jitter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Reader's Font Rule",
+        "body": "The font is the listener's choice. New screens use the theme's text styles and never hard-code a family.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tonal Step Rule",
+        "body": "A container that needs to stand out moves one walnut step up (raised, then high) or gains a hairline; it does not cast a shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use `LocalPlayColors` (brass) for anything that plays or shows what is playing, and the theme's primary (sage, felt on oak) for everything else interactive.",
+      "Do wrap the player strip and bottom bar in `Felt { }` so they stay felt green in both modes.",
+      "Do use tabular figures for every count, duration and time.",
+      "Do keep the phone's `Room` and Studio's `theme.rs` values in step; change both in the same pass.",
+      "Do keep Material You working: every Room-only treatment checks `LocalRoom` and falls back to the wallpaper scheme."
+    ],
+    "donts": [
+      "Don't put brass on links, selection, headings, switches or decoration.",
+      "Don't use felt as a fill on the walnut ground (cards, buttons, chips on a page).",
+      "Don't use gradients, glows or tinted shadows anywhere.",
+      "Don't add a bottom mini-player or an app title on the main page.",
+      "Don't use brand gold or navy outside the LocalBeat mark.",
+      "Don't hard-code a font family; Studio's system fonts (Segoe UI, Noto Sans) are a known gap, not a model."
+    ]
+  }
+}

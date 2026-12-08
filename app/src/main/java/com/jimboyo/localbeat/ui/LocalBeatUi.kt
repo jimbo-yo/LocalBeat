@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -275,9 +276,14 @@ fun LocalBeatUi(
 
     CompositionLocalProvider(LocalPlayer provides ui.player, LocalUi provides ui) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // The player controls are always at the top, whatever screen is showing.
-            TopControls(ui, all, expanded = top == Screen.NowPlaying)
+        Column(Modifier.fillMaxSize()) {
+            // The player controls are always at the top, whatever screen is showing, on felt
+            // that runs up behind the status bar.
+            Felt {
+                Column(Modifier.background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
+                    TopControls(ui, all, expanded = top == Screen.NowPlaying)
+                }
+            }
             if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             ServerBanner(ui)
             PlaylistNotices(ui)
@@ -358,14 +364,16 @@ fun LocalBeatUi(
                             SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp))
                         }
                         if (!wide) {
-                            NavigationBar {
-                                Dest.entries.forEach { d ->
-                                    NavigationBarItem(
-                                        selected = ui.dest == d,
-                                        onClick = { ui.go(d) },
-                                        icon = { Icon(d.icon, null) },
-                                        label = { Text(d.label, style = MaterialTheme.typography.labelMedium) },
-                                    )
+                            Felt {
+                                NavigationBar {
+                                    Dest.entries.forEach { d ->
+                                        NavigationBarItem(
+                                            selected = ui.dest == d,
+                                            onClick = { ui.go(d) },
+                                            icon = { Icon(d.icon, null) },
+                                            label = { Text(d.label, style = MaterialTheme.typography.labelMedium) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -600,7 +608,7 @@ private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
                     IconButton(onClick = { p.next() }, enabled = track != null) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(28.dp)) }
                 }
                 Progress(p) { pos, dur ->
-                    PrismProgress(if (dur > 0) pos.toFloat() / dur else 0f)
+                    ThinProgress(if (dur > 0) pos.toFloat() / dur else 0f)
                 }
             } else Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -653,7 +661,7 @@ private fun SeekBar(p: PlayerConnection, pos: Long, dur: Long) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     Column {
-        PrismSeekSlider(
+        SeekSlider(
             value = if (dragging) dragValue else if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
             onValueChange = { dragging = true; dragValue = it },
             onValueChangeFinished = { p.seekTo((dragValue * dur).toLong()); dragging = false },

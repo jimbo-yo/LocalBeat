@@ -38,7 +38,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -117,13 +117,13 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PrismPill(onClick = { ui.replaceQueue { ui.player.play(BrowseTree.SHUFFLE_ALL) } }) {
+                    AccentPill(onClick = { ui.replaceQueue { ui.player.play(BrowseTree.SHUFFLE_ALL) } }) {
                         Icon(Icons.Default.Shuffle, null)
                         Spacer(Modifier.width(6.dp))
                         Text("Shuffle all", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                     }
                     if (lib.randomAlbumCandidates.isNotEmpty()) {
-                        FilledTonalButton(
+                        OutlinedButton(
                             onClick = {
                                 lib.randomAlbumCandidates.randomOrNull()?.let { album ->
                                     ui.replaceQueue { ui.player.play(BrowseTree.ALBUM + album.id) }
@@ -491,12 +491,13 @@ private fun RecentAlbumCard(ui: Ui, album: Album) {
 
 /** A chip naming a group of songs, with how many: [container] sets how loud it is. */
 @Composable
-private fun CountChip(name: String, songs: Int, container: Color, content: Color, count: Color, onClick: () -> Unit) {
+private fun CountChip(name: String, songs: Int, container: Color, content: Color, count: Color, onClick: () -> Unit, border: BorderStroke? = null) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = container,
         contentColor = content,
+        border = border,
         modifier = Modifier.semantics { contentDescription = "$name, ${plural(songs, "song")}" },
     ) {
         Row(
@@ -513,7 +514,10 @@ private fun CountChip(name: String, songs: Int, container: Color, content: Color
 @Composable
 private fun MoodChip(mood: AlbumGroup, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    CountChip(mood.name, mood.tracks.size, c.secondaryContainer, c.onSecondaryContainer, c.onSecondaryContainer.copy(alpha = 0.72f), onClick)
+    CountChip(
+        mood.name, mood.tracks.size, c.secondaryContainer, c.onSecondaryContainer, c.onSecondaryContainer.copy(alpha = 0.72f),
+        onClick, border = BorderStroke(1.dp, c.secondary.copy(alpha = 0.4f)),
+    )
 }
 
 /** Occasions sit on a quieter surface than moods, so Shuffle all stays the brightest thing on Explore. */

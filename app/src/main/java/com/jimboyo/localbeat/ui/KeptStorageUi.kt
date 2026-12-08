@@ -55,7 +55,7 @@ import com.jimboyo.localbeat.server.KeptSort
 import com.jimboyo.localbeat.server.KeptStorageStats
 import com.jimboyo.localbeat.server.KeptSummary
 
-/** Stacked horizontal phone storage bar: Other + Kept (Prism accent) + Free space. */
+/** Stacked horizontal phone storage bar: Other + Kept (primary colour) + Free space. */
 @Composable
 fun PhoneStorageBar(
     keptBytes: Long,
@@ -65,7 +65,7 @@ fun PhoneStorageBar(
     val total = storage.totalBytes.coerceAtLeast(1L).toDouble()
     val otherRaw = (storage.otherUsedBytes(keptBytes) / total).toFloat().coerceIn(0f, 1f)
     val keptRaw = (keptBytes.coerceAtLeast(0L) / total).toFloat().coerceIn(0f, 1f)
-    // Keep a small visible Prism sliver whenever keptBytes > 0 so small collections still show clearly.
+    // Keep a small visible Kept sliver whenever keptBytes > 0 so small collections still show clearly.
     val keptFrac = if (keptBytes > 0L) keptRaw.coerceAtLeast(0.03f) else 0f
     val otherFrac = otherRaw.coerceAtMost((1f - keptFrac).coerceAtLeast(0f))
     val freeFrac = (1f - otherFrac - keptFrac).coerceAtLeast(0f)
@@ -87,11 +87,7 @@ fun PhoneStorageBar(
                 )
             }
             if (keptFrac > 0f) {
-                val mod = Modifier.weight(keptFrac).fillMaxHeight()
-                Box(
-                    if (LocalPrism.current) mod.background(Prism.gradient)
-                    else mod.background(MaterialTheme.colorScheme.primary),
-                )
+                Box(Modifier.weight(keptFrac).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
             }
             if (freeFrac > 0f) {
                 Spacer(Modifier.weight(freeFrac))
@@ -108,7 +104,7 @@ fun PhoneStorageBar(
                     Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (LocalPrism.current) Prism.accent else MaterialTheme.colorScheme.primary),
+                        .background(MaterialTheme.colorScheme.primary),
                 )
                 Text(
                     "Kept ${KeptStorageStats.formatBytes(keptBytes)}",

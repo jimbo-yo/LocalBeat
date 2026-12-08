@@ -139,7 +139,7 @@ fun WelcomeScreen(
                         Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Spacer(Modifier.height(16.dp))
-                    PrismPill(
+                    AccentPill(
                         onClick = {
                             busy = true
                             error = null
