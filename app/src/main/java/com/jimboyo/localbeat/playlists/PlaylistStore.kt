@@ -53,7 +53,7 @@ class PlaylistStore(private val context: Context) {
     fun exportFile(p: Playlist, lib: Library): File {
         val out = File(context.cacheDir, "share").apply { mkdirs() }
         val safe = p.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifBlank { "playlist" }
-        return File(out, "$safe.m3u8").apply { writeText(M3u.write(p.name, p.entries, lib)) }
+        return File(out, "$safe.m3u8").apply { writeText(if (p.onServer) M3u.writeTracks(p.name, p.tracks(lib)) else M3u.write(p.name, p.entries, lib)) }
     }
 
     @Synchronized

@@ -16,9 +16,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,9 +33,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -116,22 +123,82 @@ fun PlaylistNotices(ui: Ui) {
     }
 }
 
+/** A 2×2 of the first four albums' covers, so playlists look different; one cover when there are fewer. */
+@Composable
+private fun PlaylistCover(lib: Library, tracks: List<Track>, size: Dp) {
+    val albums = remember(tracks) {
+        tracks.asSequence().mapNotNull { lib.albumOf(it) }.distinctBy { it.id }
+            .filter { a -> a.tracks.any { it.hasEmbeddedArt } }.take(4).toList()
+    }
+    when {
+        albums.size == 4 -> Column(Modifier.size(size).clip(RoundedCornerShape(6.dp))) {
+            for (r in 0..1) Row {
+                for (c in 0..1) AlbumArt(albums[r * 2 + c], Modifier.size(size / 2), maxPx = 120, cornerRadius = 0.dp)
+            }
+        }
+        albums.isNotEmpty() || tracks.isNotEmpty() -> AlbumArt(albums.firstOrNull(), Modifier.size(size), maxPx = 200)
+        else -> Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(size).padding(12.dp))
+    }
+}
+
+/** Whether a music-server playlist is kept on this phone. */
+private fun isKept(ui: Ui, p: Playlist): Boolean {
+    val server = ui.app.server ?: return false
+    return p.onServer && server.playlistId(p.id) in ui.offline.keptPlaylists
+}
+
 @Composable
 private fun PlaylistRow(ui: Ui, lib: Library, p: Playlist) {
     val tracks = p.tracks(lib)
+    val editor = editorFor(ui, p)
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable { ui.open(Screen.PlaylistPage(p.id)) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val cover = tracks.firstNotNullOfOrNull { t -> lib.albumOf(t)?.takeIf { a -> a.tracks.any { it.hasEmbeddedArt } } }
-        if (cover != null || tracks.isNotEmpty()) AlbumArt(cover, Modifier.size(64.dp), maxPx = 200)
-        else Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(64.dp).padding(12.dp))
+        PlaylistCover(lib, tracks, 64.dp)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "${plural(tracks.size, "song")} · ${duration(tracks.sumOf { it.durationMs })}" + if (p.readOnly && p.owner.isNotEmpty()) " · from ${p.owner}" else "",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isKept(ui, p)) {
+                    Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    "${plural(tracks.size, "song")} · ${totalTime(tracks.sumOf { it.durationMs })}" + if (p.readOnly && p.owner.isNotEmpty()) " · from ${p.owner}" else "",
+                    style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // The same menu as on the playlist's own page.
+        val manage = listOf(Action("Share") { ui.sharePlaylist(p) }) +
+            if (editor == null) emptyList() else listOf(Action("Rename") { renaming = true }, Action("Delete") { deleting = true })
+        MoreButton(menu(queueActions(ui, BrowseTree.PLAYLIST + p.id) { tracks }, manage + keepPlaylistActions(ui, p.id, p.onServer, tracks)))
+    }
+    if (renaming && editor != null) NameDialog("Rename playlist", p.name, "Rename", onDismiss = { renaming = false }) {
+        renaming = false
+        editor.rename(it)
+    }
+    if (deleting && editor != null) ConfirmDialog(
+        "Delete “${p.name}”?",
+        if (p.onServer) "From all your devices. The songs stay in your library." else "The songs stay in your library.",
+        "Delete", onDismiss = { deleting = false },
+    ) {
+        deleting = false
+        editor.delete()
+    }
+}
+
+private enum class PlaylistSort(val label: String) { NAME("Name"), MOST_SONGS("Most songs") }
+
+@Composable
+private fun SortChips(sort: PlaylistSort, onSort: (PlaylistSort) -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlaylistSort.entries.forEach { s ->
+            FilterChip(
+                selected = sort == s, onClick = { onSort(s) }, label = { Text(s.label) },
+                leadingIcon = if (sort == s) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
             )
         }
-        val share = if (p.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(p) })
-        MoreButton(menu(queueActions(ui, BrowseTree.PLAYLIST + p.id) { tracks }, share + keepPlaylistActions(ui, p.id, p.onServer, tracks)))
     }
 }
 
@@ -152,6 +219,11 @@ fun PlaylistList(ui: Ui, lib: Library) {
     val shared = onServer.filter { it.readOnly }
     var creating by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(PlaylistSort.NAME) }
+    fun sorted(list: List<Playlist>) = when (sort) {
+        PlaylistSort.NAME -> list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        PlaylistSort.MOST_SONGS -> list.sortedByDescending { it.entries.size }
+    }
     LazyColumn(contentPadding = listPadding()) {
         item {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -159,6 +231,7 @@ fun PlaylistList(ui: Ui, lib: Library) {
                 OutlinedButton(onClick = ui.importPlaylist) { Icon(Icons.Default.FileOpen, null); Spacer(Modifier.width(6.dp)); Text("Import") }
             }
         }
+        if (phone.size + onServer.size > 1) item(key = "sort") { SortChips(sort) { sort = it } }
         if (pending > 0) item {
             Text(
                 "${plural(pending, "change")} waiting to be sent to the music server",
@@ -174,10 +247,10 @@ fun PlaylistList(ui: Ui, lib: Library) {
         }
         if (useServer) {
             // The user's playlists are the server's; the phone's own come last, to move there.
-            items(mine, key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
+            items(sorted(mine), key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
             if (shared.isNotEmpty()) {
                 item(key = "shared-header") { SectionTitle("Shared with you") }
-                items(shared, key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
+                items(sorted(shared), key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
             }
             if (phone.isNotEmpty()) {
                 item(key = "phone-header") {
@@ -186,13 +259,13 @@ fun PlaylistList(ui: Ui, lib: Library) {
                         OutlinedButton(onClick = { moving = true }, Modifier.padding(horizontal = 16.dp)) { Text("Move to the music server") }
                     }
                 }
-                items(phone, key = { it.id }) { p -> PlaylistRow(ui, lib, p) }
+                items(sorted(phone), key = { it.id }) { p -> PlaylistRow(ui, lib, p) }
             }
         } else {
-            items(phone, key = { it.id }) { p -> PlaylistRow(ui, lib, p) }
+            items(sorted(phone), key = { it.id }) { p -> PlaylistRow(ui, lib, p) }
             if (onServer.isNotEmpty()) {
                 item(key = "server-header") { SectionTitle("On the music server") }
-                items(onServer, key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
+                items(sorted(onServer), key = { "server:" + it.id }) { p -> PlaylistRow(ui, lib, p) }
             }
         }
     }
@@ -236,7 +309,7 @@ private fun SharedPlaylistPage(ui: Ui, lib: Library, playlist: Playlist) {
         item(key = "header") {
             Column {
                 val notes = listOfNotNull(
-                    "${plural(tracks.size, "song")} · ${duration(tracks.sumOf { it.durationMs })}",
+                    "${plural(tracks.size, "song")} · ${totalTime(tracks.sumOf { it.durationMs })}",
                     if (missing > 0) "$missing not available now" else null,
                     if (playlist.owner.isNotEmpty()) "from ${playlist.owner}" else null,
                 )
@@ -309,6 +382,8 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
     val listId = BrowseTree.PLAYLIST + playlist.id
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    // Drag handles show only while changing the order, so scrolling can't move a song.
+    var ordering by remember { mutableStateOf(false) }
 
     val entries = remember(playlist.entries) {
         val seen = HashMap<String, Int>()
@@ -324,7 +399,7 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
         item(key = "header") {
             Column {
                 Text(
-                    "${plural(tracks.size, "song")} · ${duration(tracks.sumOf { it.durationMs })}" +
+                    "${plural(tracks.size, "song")} · ${totalTime(tracks.sumOf { it.durationMs })}" +
                         if (missing > 0) " · $missing ${if (playlist.onServer) "not available now" else "not on this phone"}" else "",
                     Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodyMedium.tabular(),
@@ -338,7 +413,9 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                     onPlay = ui.replacingQueue { ui.player.play(listId) }, onShuffle = ui.replacingQueue { ui.player.play(listId, shuffled = true) },
                     more = menu(
                         queueActions(ui, listId) { tracks },
-                        (if (playlist.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(playlist) })) + listOf(
+                        listOfNotNull(
+                            Action("Edit order") { ordering = true }.takeIf { entries.size > 1 && !ordering },
+                            Action("Share") { ui.sharePlaylist(playlist) },
                             Action("Rename") { renaming = true },
                             Action("Delete") { deleting = true },
                         ) + keepPlaylistActions(ui, playlist.id, playlist.onServer, tracks),
@@ -346,6 +423,17 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                     tracks = tracks,
                     keepTarget = if (playlist.onServer) KeepTarget.PlaylistTarget(playlist.id, tracks) else null,
                 )
+                if (ordering) Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Drag a song by its handle to move it",
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(onClick = { ordering = false }) { Text("Done") }
+                }
                 if (entries.isEmpty()) Text(
                     "Empty. Use “Add to playlist” on songs, albums or the queue.",
                     Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -358,7 +446,7 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
         itemsIndexed(shown, key = { _, e -> e.key }) { i, entry ->
             val t: Track? = playlist.resolve(entry.rel, lib)
             val handle = @Composable {
-                Icon(Icons.Default.DragHandle, "Drag to reorder", reorder.handleModifier(entry.key).padding(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (ordering) Icon(Icons.Default.DragHandle, "Drag to reorder", reorder.handleModifier(entry.key).padding(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val rowModifier = reorder.rowModifier(entry.key).then(if (reorder.draggingKey == null) Modifier.animateItem() else Modifier)
             val remove = Action("Remove from playlist") {
@@ -368,7 +456,7 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                 }
             }
             if (t == null) {
-                Row(rowModifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(rowModifier.fillMaxWidth().padding(start = if (ordering) 4.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     handle()
                     Column(Modifier.weight(1f).padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
                         Text(missingName(ui, playlist, entry.rel), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -382,7 +470,7 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                     subtitle = t.artist.ifBlank { t.filedUnder },
                     actions = trackActions(ui, lib, t, extra = listOf(remove)),
                     modifier = rowModifier,
-                    startPadding = 4.dp,
+                    startPadding = if (ordering) 4.dp else 16.dp,
                     leading = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             handle()

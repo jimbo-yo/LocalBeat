@@ -51,6 +51,21 @@ object M3u {
         }
     }
 
+    /**
+     * A music-server playlist, as songs: the phone's copy where there is one
+     * (relative to Music/), else the song's path in the server's library.
+     */
+    fun writeTracks(name: String, tracks: List<Track>): String = buildString {
+        append("#EXTM3U\n")
+        append("#PLAYLIST:").append(oneLine(name)).append('\n')
+        for (t in tracks) {
+            append("#EXTINF:").append(t.durationMs / 1000).append(',')
+            append(oneLine(t.artist.ifBlank { t.filedUnder })).append(" - ").append(oneLine(t.title)).append('\n')
+            val rel = if (t.path.startsWith("server:")) t.path.removePrefix("server:") else Library.relativePath(t.path)
+            append(oneLine(rel).let { if (it.startsWith("#")) "./$it" else it }).append('\n')
+        }
+    }
+
     class Parsed(val name: String?, val paths: List<String>)
 
     fun parse(text: String): Parsed {
