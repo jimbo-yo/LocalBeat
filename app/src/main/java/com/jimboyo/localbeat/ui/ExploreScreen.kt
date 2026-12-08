@@ -18,14 +18,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +48,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,37 +60,44 @@ import com.jimboyo.localbeat.library.BroadGenreGroup
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.SortKey
 import com.jimboyo.localbeat.playback.BrowseTree
+import java.util.Calendar
+
+/** The Explore sections that have a See all page. */
+enum class ExploreSection(val title: String) {
+    MOODS("Moods"),
+    OCCASIONS("Occasions"),
+    GENRES("Genres"),
+    DECADES("Decades"),
+}
+
+/** Genres shown in Explore's row; the rest are on the See all page. */
+private const val GENRE_ROW_LIMIT = 12
+
+/** A decade needs this many albums to stand alone at the start of the Decades row. */
+private const val DENSE_DECADE_ALBUMS = 3
+
+private val COVER_CARD_WIDTH = 132.dp
 
 /**
  * Explore, the entry point for discovering music: Shuffle all, Random album,
- * Recently added, Moods, Occasions, Genres (with subgenre previews), Decades and Christmas.
+ * Recently added, then one row each of Moods, Occasions (with Christmas), Genres and Decades,
+ * each with a See all page.
  */
 @Composable
 fun ExploreScreen(ui: Ui, lib: Library) {
     val onPhone by ui.app.library.onPhoneOnly.collectAsStateWithLifecycle()
-    val includeChristmas by ui.app.library.includeChristmas.collectAsStateWithLifecycle()
-    var genresByCount by rememberSaveable { mutableStateOf(true) }
 
     val recent = remember(lib) { lib.recentlyAdded.take(12) }
-    val moodsByCount = remember(lib) {
-        lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
-    }
-    val occasionsByCount = remember(lib) {
-        lib.occasions.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
-    }
-    val genres = remember(lib, genresByCount) {
-        if (genresByCount) {
-            lib.broadGenres.sortedWith(compareByDescending<BroadGenreGroup> { it.albums.size }.thenBy { SortKey.of(it.name) })
-        } else {
-            lib.broadGenres
-        }
-    }
+    val moods = remember(lib) { bySongCount(lib.moods) }
+    val occasions = remember(lib) { bySongCount(lib.occasions) }
+    val genres = remember(lib) { byAlbumCount(lib.broadGenres) }
+    val decades = remember(lib) { DecadeRow.of(lib.decades) }
+    val christmasFirst = remember { Calendar.getInstance().get(Calendar.MONTH) == Calendar.DECEMBER }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
     ) {
-        // ---- Library summary + Quick Play ----
         item(key = "overview") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 val stats = buildString {
@@ -87,145 +105,106 @@ fun ExploreScreen(ui: Ui, lib: Library) {
                     if (onPhone) append(" · On this phone")
                 }
                 Text(stats, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PrismPill(onClick = { ui.player.play(BrowseTree.SHUFFLE_ALL) }) {
+                Spacer(Modifier.height(12.dp))
+                // Wraps rather than squeezing a label onto two lines at large text sizes.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PrismPill(onClick = { ui.replaceQueue { ui.player.play(BrowseTree.SHUFFLE_ALL) } }) {
                         Icon(Icons.Default.Shuffle, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Shuffle all", style = MaterialTheme.typography.labelLarge)
+                        Text("Shuffle all", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                     }
                     if (lib.randomAlbumCandidates.isNotEmpty()) {
-                        FilledTonalButton(onClick = {
-                            lib.randomAlbumCandidates.randomOrNull()?.let { album ->
-                                ui.player.play(BrowseTree.ALBUM + album.id)
-                                ui.open(Screen.AlbumPage(album.id))
-                            }
-                        }) {
+                        FilledTonalButton(
+                            onClick = {
+                                lib.randomAlbumCandidates.randomOrNull()?.let { album ->
+                                    ui.replaceQueue { ui.player.play(BrowseTree.ALBUM + album.id) }
+                                    ui.open(Screen.AlbumPage(album.id))
+                                }
+                            },
+                            modifier = Modifier.height(40.dp),
+                        ) {
                             Icon(Icons.Default.Casino, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Random album")
+                            Text("Random album", maxLines = 1, softWrap = false)
                         }
                     }
                 }
-                lib.christmas?.let { xmas ->
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        MoodPill(xmas) { ui.open(Screen.ChristmasPage) }
-                        FilterChip(
-                            selected = includeChristmas,
-                            onClick = { ui.app.library.setIncludeChristmas(!includeChristmas) },
-                            label = { Text("Include Christmas") },
-                        )
-                    }
-                }
             }
         }
 
-        // ---- Recently Added shelf ----
         if (recent.isNotEmpty()) {
-            item(key = "recent-header") {
-                ExploreSectionHeader(
-                    title = "Recently added",
-                    actionLabel = if (lib.albums.size > 4) "See all" else null,
-                    onAction = { ui.open(Screen.RecentPage) },
-                )
-            }
-            item(key = "recent-shelf") {
+            sectionHeader("recent", "Recently added", seeAll = lib.albums.size > 4) { ui.open(Screen.RecentPage) }
+            item(key = "recent-row") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    state = rememberRowState(recent.first().id),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(recent, key = { it.id }) { album ->
-                        RecentAlbumCard(ui, album)
-                    }
+                    items(recent, key = { it.id }) { album -> RecentAlbumCard(ui, album) }
                 }
             }
         }
 
-        // ---- Moods ----
-        item(key = "moods-header") {
-            ExploreSectionHeader(title = "Moods")
-        }
-        item(key = "moods-body") {
-            if (moodsByCount.isEmpty()) {
-                Text(
-                    "No mood tags yet. Use AI Genres & Moods in LocalBeat Studio to tag your songs by mood.",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        sectionHeader("moods", "Moods", seeAll = moods.size > 1) { ui.open(Screen.ExploreAllPage(ExploreSection.MOODS)) }
+        item(key = "moods-row") {
+            if (moods.isEmpty()) {
+                EmptyHint("Moods appear when your songs have MOOD tags. LocalBeat Studio's AI Genres & Moods can add them.")
             } else {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    moodsByCount.forEach { mood ->
-                        MoodPill(mood) { ui.open(Screen.MoodPage(mood.id)) }
-                    }
+                ChipRow(moods.first().id) {
+                    items(moods, key = { it.id }) { mood -> MoodChip(mood) { ui.open(Screen.MoodPage(mood.id)) } }
                 }
             }
         }
 
-        // ---- Occasions ----
-        if (occasionsByCount.isNotEmpty()) {
-            item(key = "occasions-header") {
-                ExploreSectionHeader(title = "Occasions")
-            }
-            item(key = "occasions-body") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    occasionsByCount.forEach { occ ->
-                        OccasionPill(occ) { ui.open(Screen.OccasionPage(occ.id)) }
-                    }
+        if (occasions.isNotEmpty() || lib.christmas != null) {
+            sectionHeader("occasions", "Occasions", seeAll = occasions.isNotEmpty()) { ui.open(Screen.ExploreAllPage(ExploreSection.OCCASIONS)) }
+            item(key = "occasions-row") {
+                ChipRow(if (christmasFirst && lib.christmas != null) "xmas" else occasions.firstOrNull()?.id) {
+                    val xmas = lib.christmas
+                    if (xmas != null && christmasFirst) item(key = "xmas") { ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
+                    items(occasions, key = { it.id }) { occ -> OccasionChip(occ) { ui.open(Screen.OccasionPage(occ.id)) } }
+                    if (xmas != null && !christmasFirst) item(key = "xmas") { ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
                 }
             }
         }
 
-        // ---- Broad Genres ----
-        item(key = "genres-header") {
-            ExploreSectionHeader(
-                title = "Genres",
-                actionLabel = if (genres.size > 1) { if (genresByCount) "Sorted: Most albums" else "Sorted: A–Z" } else null,
-                onAction = { genresByCount = !genresByCount },
-            )
-        }
-        if (genres.isEmpty()) {
-            item(key = "genres-empty") {
-                Text(
-                    "Albums with genre tags will appear here.",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(genres, key = { "bg-" + it.id }) { bg ->
-                BroadGenreRow(bg) {
-                    if (bg.subgenres.isNotEmpty()) ui.open(Screen.BroadGenrePage(bg.id))
-                    else ui.open(Screen.GenrePage(bg.id))
-                }
-            }
-        }
-
-        // ---- Decades ----
-        if (lib.decades.isNotEmpty()) {
-            item(key = "decades-header") {
-                ExploreSectionHeader(title = "Decades")
-            }
-            item(key = "decades-shelf") {
+        sectionHeader("genres", "Genres", seeAll = genres.size > GENRE_ROW_LIMIT) { ui.open(Screen.ExploreAllPage(ExploreSection.GENRES)) }
+        item(key = "genres-row") {
+            if (genres.isEmpty()) {
+                EmptyHint("Albums with genre tags will appear here.")
+            } else {
                 LazyRow(
+                    state = rememberRowState(genres.first().id),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(genres.take(GENRE_ROW_LIMIT), key = { "bg-" + it.id }) { bg ->
+                        GenreCard(bg) { ui.openGenre(lib, bg.id) }
+                    }
+                }
+            }
+        }
+
+        if (lib.decades.isNotEmpty()) {
+            sectionHeader("decades", "Decades", seeAll = decades.earlier != null) { ui.open(Screen.ExploreAllPage(ExploreSection.DECADES)) }
+            item(key = "decades-row") {
+                LazyRow(
+                    state = rememberRowState(lib.decades.first().id),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(lib.decades, key = { it.id }) { d ->
-                        DecadeCard(d) { ui.open(Screen.DecadePage(d.id)) }
+                    decades.earlier?.let { earlier ->
+                        item(key = "earlier") {
+                            DecadeCard(earlier.label, earlier.albumCount, earlier.cover) {
+                                ui.open(Screen.ExploreAllPage(ExploreSection.DECADES))
+                            }
+                        }
+                    }
+                    items(decades.shown, key = { it.id }) { d ->
+                        DecadeCard(d.name, d.albums.size, coverAlbum(d.albums)) { ui.open(Screen.DecadePage(d.id)) }
                     }
                 }
             }
@@ -233,74 +212,239 @@ fun ExploreScreen(ui: Ui, lib: Library) {
     }
 }
 
+/** A See all page: every mood, occasion, genre or decade. */
 @Composable
-private fun ExploreSectionHeader(title: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 20.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
+fun ExploreAllPage(ui: Ui, lib: Library, section: ExploreSection) {
+    when (section) {
+        ExploreSection.MOODS -> ChipPage(
+            caption = "The number is how many songs have each mood.",
+            isEmpty = lib.moods.isEmpty(),
+            empty = "Moods appear when your songs have MOOD tags. LocalBeat Studio's AI Genres & Moods can add them.",
+        ) {
+            bySongCount(lib.moods).forEach { mood -> MoodChip(mood) { ui.open(Screen.MoodPage(mood.id)) } }
+        }
+        ExploreSection.OCCASIONS -> ChipPage(
+            caption = "The number is how many songs suit each occasion.",
+            isEmpty = lib.occasions.isEmpty() && lib.christmas == null,
+            empty = "Occasions appear when your songs have LOCALBEAT_OCCASION tags. LocalBeat Studio's AI Genres & Moods can add them.",
+        ) {
+            bySongCount(lib.occasions).forEach { occ -> OccasionChip(occ) { ui.open(Screen.OccasionPage(occ.id)) } }
+            lib.christmas?.let { xmas -> ChristmasChip(xmas) { ui.open(Screen.ChristmasPage) } }
+        }
+        ExploreSection.GENRES -> AllGenres(ui, lib)
+        ExploreSection.DECADES -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        ) {
+            item {
+                // Two equal columns, so the cards line up like a calendar of decades.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    maxItemsInEachRow = 2,
+                ) {
+                    lib.decades.forEach { d ->
+                        DecadeCard(d.name, d.albums.size, coverAlbum(d.albums), Modifier.weight(1f)) { ui.open(Screen.DecadePage(d.id)) }
+                    }
+                    if (lib.decades.size % 2 == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun ChipPage(caption: String, empty: String, isEmpty: Boolean, chips: @Composable () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                if (isEmpty) {
+                    Text(empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(caption, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { chips() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllGenres(ui: Ui, lib: Library) {
+    var byCount by rememberSaveable { mutableStateOf(true) }
+    val genres = remember(lib, byCount) { if (byCount) byAlbumCount(lib.broadGenres) else lib.broadGenres }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item(key = "sort") {
+            var open by remember { mutableStateOf(false) }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                AssistChip(
+                    onClick = { open = true },
+                    label = { Text(if (byCount) "Most albums" else "A–Z") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp)) },
+                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) },
+                    modifier = Modifier.semantics { contentDescription = "Sort genres: ${if (byCount) "most albums" else "A to Z"}" },
+                )
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    DropdownMenuItem(text = { Text("Most albums") }, onClick = { byCount = true; open = false })
+                    DropdownMenuItem(text = { Text("A–Z") }, onClick = { byCount = false; open = false })
+                }
+            }
+        }
+        if (genres.isEmpty()) {
+            item(key = "empty") { EmptyHint("Albums with genre tags will appear here.") }
+        }
+        items(genres, key = { "bg-" + it.id }) { bg -> BroadGenreRow(bg) { ui.openGenre(lib, bg.id) } }
+    }
+}
+
+/** The Decades row: sparse early decades (one classical compilation can reach back centuries) fold into one card. */
+private class DecadeRow(val earlier: Earlier?, val shown: List<AlbumGroup>) {
+    class Earlier(val label: String, val albumCount: Int, val cover: Album?)
+
+    companion object {
+        fun of(decades: List<AlbumGroup>): DecadeRow {
+            val firstDense = decades.indexOfFirst { it.albums.size >= DENSE_DECADE_ALBUMS }
+            // Fold only a run of two or more sparse decades; one stays as it is.
+            if (firstDense < 2) return DecadeRow(null, decades)
+            val sparse = decades.subList(0, firstDense)
+            val albums = sparse.flatMap { it.albums }.distinctBy { it.id }
+            return DecadeRow(Earlier("Before ${decades[firstDense].name.removeSuffix("s")}", albums.size, coverAlbum(albums)), decades.drop(firstDense))
+        }
+    }
+}
+
+private fun bySongCount(groups: List<AlbumGroup>) =
+    groups.sortedWith(compareByDescending<AlbumGroup> { it.tracks.size }.thenBy { SortKey.of(it.name) })
+
+private fun byAlbumCount(groups: List<BroadGenreGroup>) =
+    groups.sortedWith(compareByDescending<BroadGenreGroup> { it.albums.size }.thenBy { SortKey.of(it.name) })
+
+private fun LazyListScope.sectionHeader(key: String, title: String, seeAll: Boolean, onSeeAll: () -> Unit) {
+    item(key = "$key-header") {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 24.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (seeAll) TextButton(onClick = onSeeAll) { Text("See all") }
+        }
+    }
+}
+
+/**
+ * A row's scroll state that goes back to the start when its first item changes. A lazy row
+ * otherwise keeps showing the item it showed, so when the full library replaces the kept
+ * songs shown at launch, the items now ahead of it would sit hidden off the left edge.
+ * The scroll position survives leaving Explore and coming back.
+ */
+@Composable
+private fun rememberRowState(firstKey: String?): LazyListState {
+    val state = rememberLazyListState()
+    var seen by rememberSaveable { mutableStateOf(firstKey) }
+    LaunchedEffect(firstKey) {
+        if (firstKey != seen) {
+            seen = firstKey
+            state.scrollToItem(0)
+        }
+    }
+    return state
+}
+
+@Composable
+private fun ChipRow(firstKey: String?, content: LazyListScope.() -> Unit) {
+    LazyRow(
+        state = rememberRowState(firstKey),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
 private fun RecentAlbumCard(ui: Ui, album: Album) {
     Column(modifier = Modifier.width(140.dp)) {
-        AlbumTile(album, album.artist, albumActions(ui, album), showMenuButton = false) { ui.open(Screen.AlbumPage(album.id)) }
+        AlbumTile(album, album.artist, albumActions(ui, album), showMenuButton = false, titleLines = 2, showCloud = false) {
+            ui.open(Screen.AlbumPage(album.id))
+        }
     }
 }
 
+/** A chip naming a group of songs, with how many: [container] sets how loud it is. */
 @Composable
-private fun MoodPill(mood: AlbumGroup, onClick: () -> Unit) {
+private fun CountChip(name: String, songs: Int, container: Color, content: Color, count: Color, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.minimumInteractiveComponentSize(),
+        color = container,
+        contentColor = content,
+        modifier = Modifier.minimumInteractiveComponentSize().semantics { contentDescription = "$name, ${plural(songs, "song")}" },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(mood.name, style = MaterialTheme.typography.labelLarge)
-            Text(
-                "${mood.tracks.size}",
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
-            )
+            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text("$songs", style = MaterialTheme.typography.labelMedium.tabular(), color = count, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun OccasionPill(occasion: AlbumGroup, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        modifier = Modifier.minimumInteractiveComponentSize(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(occasion.name, style = MaterialTheme.typography.labelLarge)
-            Text(
-                "${occasion.tracks.size}",
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
-            )
-        }
+private fun MoodChip(mood: AlbumGroup, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    CountChip(mood.name, mood.tracks.size, c.secondaryContainer, c.onSecondaryContainer, c.onSecondaryContainer.copy(alpha = 0.72f), onClick)
+}
+
+/** Occasions sit on a quieter surface than moods, so Shuffle all stays the brightest thing on Explore. */
+@Composable
+private fun OccasionChip(occasion: AlbumGroup, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    CountChip(occasion.name, occasion.tracks.size, c.surfaceContainerHigh, c.onSurface, c.onSurfaceVariant, onClick)
+}
+
+@Composable
+private fun ChristmasChip(xmas: AlbumGroup, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    CountChip("Christmas", xmas.tracks.size, c.surfaceContainerHigh, c.onSurface, c.onSurfaceVariant, onClick)
+}
+
+/** A genre in Explore's row: cover, name and album count, like the Recently added tiles. */
+@Composable
+private fun GenreCard(bg: BroadGenreGroup, onClick: () -> Unit) {
+    Column(Modifier.width(COVER_CARD_WIDTH).clickable(onClick = onClick)) {
+        AlbumArt(coverAlbum(bg.albums), Modifier.size(COVER_CARD_WIDTH), maxPx = 400, cornerRadius = 8.dp)
+        Text(
+            bg.name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
+            plural(bg.albums.size, "album"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
+/** A genre on the See all page, with its subgenres. */
 @Composable
 private fun BroadGenreRow(bg: BroadGenreGroup, onClick: () -> Unit) {
     Surface(
@@ -349,9 +493,10 @@ private fun BroadGenreRow(bg: BroadGenreGroup, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DecadeCard(d: AlbumGroup, onClick: () -> Unit) {
+private fun DecadeCard(label: String, albumCount: Int, cover: Album?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
@@ -360,13 +505,14 @@ private fun DecadeCard(d: AlbumGroup, onClick: () -> Unit) {
             modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AlbumArt(coverAlbum(d.albums), Modifier.size(44.dp), maxPx = 150)
+            AlbumArt(cover, Modifier.size(44.dp), maxPx = 150)
             Column(Modifier.padding(start = 10.dp, end = 6.dp)) {
-                Text(d.name, style = MaterialTheme.typography.titleSmall)
+                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 Text(
-                    plural(d.albums.size, "album"),
+                    plural(albumCount, "album"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }

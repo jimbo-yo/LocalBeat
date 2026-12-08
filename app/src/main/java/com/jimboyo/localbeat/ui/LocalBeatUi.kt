@@ -118,6 +118,7 @@ sealed interface Screen {
     data class DecadePage(val id: String) : Screen
     data object ChristmasPage : Screen
     data object RecentPage : Screen
+    data class ExploreAllPage(val section: ExploreSection) : Screen
     data class PlaylistPage(val id: String) : Screen
     data object NowPlaying : Screen
     data object Equalizer : Screen
@@ -228,6 +229,13 @@ class Ui(
     }
 
     fun toast(text: String) = showMessage(text)
+
+    /** Runs [play], which replaces the queue, and offers Undo when the queue held songs. */
+    fun replaceQueue(play: () -> Unit) {
+        val before = player.snapshot()
+        play()
+        if (before != null) showMessage("Queue replaced", "Undo", SnackbarDuration.Long) { player.restore(before) }
+    }
 }
 
 /** The UI state, for components deep in lists (the keep-on-phone button). */
@@ -329,6 +337,7 @@ fun LocalBeatUi(
                                     top is Screen.OccasionPage -> lib.occasion(top.id)?.let { OccasionPage(ui, lib, it) } ?: Message("This occasion isn't available right now.", "Back", ui::back)
                                     top is Screen.DecadePage -> lib.decade(top.id)?.let { DecadePage(ui, lib, it) } ?: Message("This decade isn't available right now.", "Back", ui::back)
                                     top == Screen.ChristmasPage -> lib.christmas?.let { ChristmasPage(ui, lib, it) } ?: Message("No Christmas songs are available right now.", "Back", ui::back)
+                                    top is Screen.ExploreAllPage -> ExploreAllPage(ui, lib, top.section)
                                     top == Screen.RecentPage -> AlbumGrid(ui, lib.recentlyAdded) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
                                     top is Screen.PlaylistPage -> PlaylistPage(ui, lib, top.id)
                                     else -> when (ui.dest) {
@@ -487,6 +496,7 @@ private fun BackBar(ui: Ui, lib: Library, top: Screen) {
                 is Screen.DecadePage -> lib.decade(top.id)?.name.orEmpty()
                 Screen.ChristmasPage -> "Christmas"
                 Screen.RecentPage -> "Recently added"
+                is Screen.ExploreAllPage -> top.section.title
                 is Screen.PlaylistPage -> ui.app.playlist(top.id)?.name.orEmpty()
                 Screen.NowPlaying -> ""
                 Screen.Equalizer -> "Equalizer"
