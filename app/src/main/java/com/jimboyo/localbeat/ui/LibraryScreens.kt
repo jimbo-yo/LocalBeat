@@ -202,21 +202,25 @@ private fun ArtistListRows(
     }
 }
 
-// ---- Broad Genre / Genre / Mood / Decade pages with subgenre & cross-filtering ----
+// ---- Broad Genre / Genre / Mood / Occasion / Decade / Christmas pages with song-level filtering ----
 
-private enum class GroupViewMode { ALBUMS, ARTISTS }
+private enum class GroupViewMode { SONGS, ALBUMS, ARTISTS }
 
 private class FilterOption(val key: String, val label: String, val count: Int)
+
+private val ENERGY_ORDER = listOf("low", "medium", "high")
+private val FAMILIARITY_ORDER = listOf("hit", "album cut", "deep cut")
 
 @Composable
 fun BroadGenrePage(ui: Ui, lib: Library, broad: BroadGenreGroup) {
     FilteredGroupPage(
         ui = ui,
         lib = lib,
-        baseAlbums = broad.albums,
+        baseTracks = broad.tracks,
         baseMediaId = BrowseTree.GENRE + broad.id,
         subgenres = broad.subgenres,
         crossFilterKind = CrossFilterKind.DECADE,
+        defaultViewMode = GroupViewMode.ALBUMS,
     )
 }
 
@@ -225,10 +229,11 @@ fun GenrePage(ui: Ui, lib: Library, group: AlbumGroup) {
     FilteredGroupPage(
         ui = ui,
         lib = lib,
-        baseAlbums = group.albums,
+        baseTracks = group.tracks,
         baseMediaId = BrowseTree.GENRE + group.id,
         subgenres = emptyList(),
         crossFilterKind = CrossFilterKind.DECADE,
+        defaultViewMode = GroupViewMode.ALBUMS,
     )
 }
 
@@ -237,11 +242,26 @@ fun MoodPage(ui: Ui, lib: Library, group: AlbumGroup) {
     FilteredGroupPage(
         ui = ui,
         lib = lib,
-        baseAlbums = group.albums,
+        baseTracks = group.tracks,
         baseMediaId = BrowseTree.MOOD + group.id,
         subgenres = emptyList(),
         crossFilterKind = CrossFilterKind.DECADE,
         secondaryKind = CrossFilterKind.BROAD_GENRE,
+        defaultViewMode = GroupViewMode.SONGS,
+    )
+}
+
+@Composable
+fun OccasionPage(ui: Ui, lib: Library, group: AlbumGroup) {
+    FilteredGroupPage(
+        ui = ui,
+        lib = lib,
+        baseTracks = group.tracks,
+        baseMediaId = BrowseTree.OCCASION + group.id,
+        subgenres = emptyList(),
+        crossFilterKind = CrossFilterKind.DECADE,
+        secondaryKind = CrossFilterKind.BROAD_GENRE,
+        defaultViewMode = GroupViewMode.SONGS,
     )
 }
 
@@ -250,11 +270,26 @@ fun DecadePage(ui: Ui, lib: Library, group: AlbumGroup) {
     FilteredGroupPage(
         ui = ui,
         lib = lib,
-        baseAlbums = group.albums,
+        baseTracks = group.tracks,
         baseMediaId = BrowseTree.DECADE + group.id,
         subgenres = emptyList(),
         crossFilterKind = CrossFilterKind.MOOD,
         secondaryKind = CrossFilterKind.BROAD_GENRE,
+        defaultViewMode = GroupViewMode.ALBUMS,
+    )
+}
+
+@Composable
+fun ChristmasPage(ui: Ui, lib: Library, group: AlbumGroup) {
+    FilteredGroupPage(
+        ui = ui,
+        lib = lib,
+        baseTracks = group.tracks,
+        baseMediaId = BrowseTree.CHRISTMAS,
+        subgenres = emptyList(),
+        crossFilterKind = CrossFilterKind.DECADE,
+        secondaryKind = CrossFilterKind.BROAD_GENRE,
+        defaultViewMode = GroupViewMode.SONGS,
     )
 }
 
@@ -264,37 +299,40 @@ private enum class CrossFilterKind { NONE, DECADE, MOOD, BROAD_GENRE }
 private fun FilteredGroupPage(
     ui: Ui,
     lib: Library,
-    baseAlbums: List<Album>,
+    baseTracks: List<Track>,
     baseMediaId: String,
     subgenres: List<AlbumGroup>,
     crossFilterKind: CrossFilterKind,
     secondaryKind: CrossFilterKind = CrossFilterKind.NONE,
+    defaultViewMode: GroupViewMode = GroupViewMode.ALBUMS,
 ) {
     var selectedSubId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCross by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSecondary by rememberSaveable { mutableStateOf<String?>(null) }
-    var viewMode by rememberSaveable { mutableStateOf(GroupViewMode.ALBUMS) }
+    var selectedEnergy by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFamiliarity by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewMode by rememberSaveable { mutableStateOf(defaultViewMode) }
 
-    val subAlbums = remember(baseAlbums, subgenres, selectedSubId) {
-        if (selectedSubId == null) baseAlbums
-        else subgenres.firstOrNull { it.id == selectedSubId }?.albums ?: baseAlbums
+    val subTracks = remember(baseTracks, subgenres, selectedSubId) {
+        if (selectedSubId == null) baseTracks
+        else subgenres.firstOrNull { it.id == selectedSubId }?.tracks ?: baseTracks
     }
 
-    fun optionsFor(albums: List<Album>, kind: CrossFilterKind): List<FilterOption> = when (kind) {
+    fun optionsFor(tracks: List<Track>, kind: CrossFilterKind): List<FilterOption> = when (kind) {
         CrossFilterKind.NONE -> emptyList()
-        CrossFilterKind.DECADE -> albums.mapNotNull { it.decadeLabel }
+        CrossFilterKind.DECADE -> tracks.mapNotNull { it.decadeLabel }
             .groupingBy { it }.eachCount().entries
             .sortedBy { it.key }
             .map { FilterOption(it.key, it.key, it.value) }
-        CrossFilterKind.MOOD -> albums.flatMap { it.moods }
+        CrossFilterKind.MOOD -> tracks.flatMap { it.moodList.distinctBy(::fold) }
             .groupingBy(::fold).eachCount().entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .map { (k, count) ->
                 val display = lib.moodByName(k)?.name ?: k.replaceFirstChar { it.uppercase() }
                 FilterOption(k, display, count)
             }
-        CrossFilterKind.BROAD_GENRE -> albums.mapNotNull { it.genres.firstOrNull() }
-            .groupingBy(::fold).eachCount().entries
+        CrossFilterKind.BROAD_GENRE -> tracks.mapNotNull { lib.broadGenreOf(it) }
+            .groupingBy { fold(it.name) }.eachCount().entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .map { (k, count) ->
                 val display = lib.broadGenreByName(k)?.name ?: lib.genreByName(k)?.name ?: k.replaceFirstChar { it.uppercase() }
@@ -302,23 +340,42 @@ private fun FilteredGroupPage(
             }
     }
 
-    fun matches(a: Album, kind: CrossFilterKind, key: String): Boolean = when (kind) {
+    fun matches(t: Track, kind: CrossFilterKind, key: String): Boolean = when (kind) {
         CrossFilterKind.NONE -> true
-        CrossFilterKind.DECADE -> a.decadeLabel == key
-        CrossFilterKind.MOOD -> a.moods.any { fold(it) == key }
-        CrossFilterKind.BROAD_GENRE -> a.genres.firstOrNull()?.let(::fold) == key
+        CrossFilterKind.DECADE -> t.decadeLabel == key
+        CrossFilterKind.MOOD -> t.moodList.any { fold(it) == key }
+        CrossFilterKind.BROAD_GENRE -> lib.broadGenreOf(t)?.let { fold(it.name) } == key
     }
 
-    val crossOptions = remember(subAlbums, crossFilterKind) { optionsFor(subAlbums, crossFilterKind) }
-    val secondaryOptions = remember(subAlbums, secondaryKind) { optionsFor(subAlbums, secondaryKind) }
+    val crossOptions = remember(subTracks, crossFilterKind, lib) { optionsFor(subTracks, crossFilterKind) }
+    val secondaryOptions = remember(subTracks, secondaryKind, lib) { optionsFor(subTracks, secondaryKind) }
+    val energyOptions = remember(subTracks) {
+        val counts = subTracks.filter { it.energy.isNotBlank() }.groupingBy { fold(it.energy) }.eachCount()
+        val display = subTracks.filter { it.energy.isNotBlank() }.associate { fold(it.energy) to it.energy }
+        counts.entries
+            .sortedBy { e -> ENERGY_ORDER.indexOf(e.key).let { if (it < 0) Int.MAX_VALUE else it } }
+            .map { FilterOption(it.key, display[it.key] ?: it.key, it.value) }
+    }
+    val familiarityOptions = remember(subTracks) {
+        val counts = subTracks.filter { it.familiarity.isNotBlank() }.groupingBy { fold(it.familiarity) }.eachCount()
+        val display = subTracks.filter { it.familiarity.isNotBlank() }.associate { fold(it.familiarity) to it.familiarity }
+        counts.entries
+            .sortedBy { e -> FAMILIARITY_ORDER.indexOf(e.key).let { if (it < 0) Int.MAX_VALUE else it } }
+            .map { FilterOption(it.key, display[it.key] ?: it.key, it.value) }
+    }
 
-    val filteredAlbums = remember(subAlbums, selectedCross, selectedSecondary) {
-        subAlbums.filter { a ->
-            (selectedCross == null || matches(a, crossFilterKind, selectedCross!!)) &&
-                (selectedSecondary == null || matches(a, secondaryKind, selectedSecondary!!))
+    val filteredTracks = remember(subTracks, selectedCross, selectedSecondary, selectedEnergy, selectedFamiliarity, lib) {
+        subTracks.filter { t ->
+            (selectedCross == null || matches(t, crossFilterKind, selectedCross!!)) &&
+                (selectedSecondary == null || matches(t, secondaryKind, selectedSecondary!!)) &&
+                (selectedEnergy == null || fold(t.energy) == selectedEnergy) &&
+                (selectedFamiliarity == null || fold(t.familiarity) == selectedFamiliarity)
         }
     }
-    val filteredTracks = remember(filteredAlbums) { filteredAlbums.flatMap { it.tracks } }
+    val filteredAlbums = remember(filteredTracks, lib) {
+        filteredTracks.mapNotNull(lib::albumOf).distinct()
+            .sortedWith(compareBy({ SortKey.of(it.artist) }, { it.year }, { SortKey.of(it.title) }))
+    }
     val filteredArtists = remember(filteredAlbums, lib) {
         filteredAlbums.groupBy { it.artistId }.entries.map { (artistId, groupAlbums) ->
             val full = lib.artist(artistId)
@@ -331,8 +388,20 @@ private fun FilteredGroupPage(
         }.sortedBy { SortKey.of(it.name) }
     }
 
-    val isFiltered = selectedSubId != null || selectedCross != null || selectedSecondary != null
-    val activeMediaId = if (!isFiltered) baseMediaId else if (selectedCross == null && selectedSecondary == null && selectedSubId != null) BrowseTree.GENRE + selectedSubId else null
+    val isFiltered = selectedSubId != null || selectedCross != null || selectedSecondary != null ||
+        selectedEnergy != null || selectedFamiliarity != null
+    val activeMediaId = if (!isFiltered) baseMediaId
+    else if (selectedCross == null && selectedSecondary == null && selectedEnergy == null && selectedFamiliarity == null && selectedSubId != null)
+        BrowseTree.GENRE + selectedSubId
+    else null
+
+    val clearFilters = {
+        selectedSubId = null
+        selectedCross = null
+        selectedSecondary = null
+        selectedEnergy = null
+        selectedFamiliarity = null
+    }
 
     val header: @Composable (horizontalPad: Dp) -> Unit = { horizontalPad ->
         Column(Modifier.fillMaxWidth()) {
@@ -349,7 +418,7 @@ private fun FilteredGroupPage(
                         FilterChip(
                             selected = selectedSubId == null,
                             onClick = { selectedSubId = null; selectedCross = null },
-                            label = { Text("All (${baseAlbums.size})") },
+                            label = { Text("All (${baseTracks.size})") },
                         )
                     }
                     items(subgenres, key = { it.id }) { sub ->
@@ -359,7 +428,7 @@ private fun FilteredGroupPage(
                                 selectedSubId = if (selectedSubId == sub.id) null else sub.id
                                 selectedCross = null
                             },
-                            label = { Text("${sub.name} (${sub.albums.size})") },
+                            label = { Text("${sub.name} (${sub.tracks.size})") },
                         )
                     }
                 }
@@ -392,6 +461,31 @@ private fun FilteredGroupPage(
                     }
                 }
             }
+            if (energyOptions.size > 1 || familiarityOptions.size > 1) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (energyOptions.size > 1) {
+                        items(energyOptions, key = { "en-${it.key}" }) { opt ->
+                            FilterChip(
+                                selected = selectedEnergy == opt.key,
+                                onClick = { selectedEnergy = if (selectedEnergy == opt.key) null else opt.key },
+                                label = { Text("${opt.label} energy (${opt.count})") },
+                            )
+                        }
+                    }
+                    if (familiarityOptions.size > 1) {
+                        items(familiarityOptions, key = { "fam-${it.key}" }) { opt ->
+                            FilterChip(
+                                selected = selectedFamiliarity == opt.key,
+                                onClick = { selectedFamiliarity = if (selectedFamiliarity == opt.key) null else opt.key },
+                                label = { Text("${opt.label} (${opt.count})") },
+                            )
+                        }
+                    }
+                }
+            }
             PlayButtons(
                 onPlay = {
                     if (activeMediaId != null) ui.player.play(activeMediaId)
@@ -418,14 +512,15 @@ private fun FilteredGroupPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${plural(filteredAlbums.size, "album")} · ${plural(filteredTracks.size, "song")}",
+                    "${plural(filteredTracks.size, "song")} · ${plural(filteredAlbums.size, "album")}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                if (filteredArtists.size > 1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = viewMode == GroupViewMode.ALBUMS, onClick = { viewMode = GroupViewMode.ALBUMS }, label = { Text("Albums") })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = viewMode == GroupViewMode.SONGS, onClick = { viewMode = GroupViewMode.SONGS }, label = { Text("Songs") })
+                    FilterChip(selected = viewMode == GroupViewMode.ALBUMS, onClick = { viewMode = GroupViewMode.ALBUMS }, label = { Text("Albums") })
+                    if (filteredArtists.size > 1) {
                         FilterChip(selected = viewMode == GroupViewMode.ARTISTS, onClick = { viewMode = GroupViewMode.ARTISTS }, label = { Text("Artists") })
                     }
                 }
@@ -433,38 +528,65 @@ private fun FilteredGroupPage(
         }
     }
 
-    if (viewMode == GroupViewMode.ARTISTS && filteredArtists.size > 1) {
-        ArtistListRows(ui, filteredArtists, fastScroll = filteredArtists.size > 15, header = { header(16.dp) })
-    } else {
-        AlbumGrid(
-            ui = ui,
-            albums = filteredAlbums,
-            header = { header(6.dp) },
-            empty = if (isFiltered) {
-                {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            "No albums match these filters.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(onClick = {
-                            selectedSubId = null
-                            selectedCross = null
-                            selectedSecondary = null
-                        }) {
-                            Text("Clear filters")
-                        }
+    when {
+        viewMode == GroupViewMode.SONGS -> {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding()) {
+                item(key = "header") { header(16.dp) }
+                if (filteredTracks.isEmpty() && isFiltered) {
+                    item(key = "empty") {
+                        EmptyFilterState("No songs match these filters.", clearFilters)
+                    }
+                } else {
+                    itemsIndexedKeyed(filteredTracks) { i, t ->
+                        val subtitle = listOfNotNull(
+                            t.artist.ifBlank { t.filedUnder }.ifBlank { null },
+                            t.album.ifBlank { null },
+                            t.effectiveYear.takeIf { it > 0 }?.toString(),
+                        ).joinToString(" · ")
+                        TrackRow(
+                            t,
+                            playing = ui.player.currentTrackId == t.id,
+                            subtitle = subtitle,
+                            actions = trackActions(ui, lib, t),
+                            leading = { Thumb(lib, t) },
+                        ) { ui.player.playTracks(filteredTracks, shuffled = false, startIndex = i) }
                     }
                 }
-            } else null,
-            fastScrollKeys = if (filteredAlbums.size > 20) filteredAlbums.map { it.artist } else null,
-        ) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
+            }
+        }
+        viewMode == GroupViewMode.ARTISTS && filteredArtists.size > 1 -> {
+            ArtistListRows(ui, filteredArtists, fastScroll = filteredArtists.size > 15, header = { header(16.dp) })
+        }
+        else -> {
+            AlbumGrid(
+                ui = ui,
+                albums = filteredAlbums,
+                header = { header(6.dp) },
+                empty = if (isFiltered) {
+                    { EmptyFilterState("No albums match these filters.", clearFilters) }
+                } else null,
+                fastScrollKeys = if (filteredAlbums.size > 20) filteredAlbums.map { it.artist } else null,
+            ) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
+        }
+    }
+}
+
+@Composable
+private fun EmptyFilterState(message: String, onClear: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = onClear) {
+            Text("Clear filters")
+        }
     }
 }
 
@@ -555,7 +677,7 @@ private fun AlbumHeaderSection(ui: Ui, lib: Library, album: Album, albumId: Stri
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val hasTags = album.genres.isNotEmpty() || album.moods.isNotEmpty() || album.decadeId != null
+            val hasTags = album.genres.isNotEmpty() || album.moods.isNotEmpty() || album.occasions.isNotEmpty() || album.decadeId != null
             if (hasTags) {
                 FlowRow(
                     modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
@@ -563,15 +685,25 @@ private fun AlbumHeaderSection(ui: Ui, lib: Library, album: Album, albumId: Stri
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     album.genres.forEach { g ->
-                        val group = lib.genreByName(g)
-                        if (group != null) {
-                            TagChip(group.name) { ui.openGenre(lib, group.id) }
+                        if (fold(g) == "christmas") {
+                            if (lib.christmas != null) TagChip("Christmas") { ui.open(Screen.ChristmasPage) }
+                        } else {
+                            val group = lib.genreByName(g)
+                            if (group != null) {
+                                TagChip(group.name) { ui.openGenre(lib, group.id) }
+                            }
                         }
                     }
                     album.moods.forEach { m ->
                         val group = lib.moodByName(m)
                         if (group != null) {
                             TagChip(group.name, isMood = true) { ui.open(Screen.MoodPage(group.id)) }
+                        }
+                    }
+                    album.occasions.forEach { o ->
+                        val group = lib.occasionByName(o)
+                        if (group != null) {
+                            TagChip(group.name, isMood = true) { ui.open(Screen.OccasionPage(group.id)) }
                         }
                     }
                     album.decadeId?.let { did ->

@@ -283,6 +283,12 @@ internal class SubsonicApi(
                             ?: a.optString(i).takeIf { it.isNotBlank() }
                     }
                 }.orEmpty()
+                val occasions = s.optJSONArray("occasions")?.let { a ->
+                    (0 until a.length()).mapNotNull { i ->
+                        a.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+                            ?: a.optString(i).takeIf { it.isNotBlank() }
+                    }
+                }.orEmpty()
                 Track(
                     id = trackId(serverKey, id),
                     mediaStoreId = -1,
@@ -310,6 +316,12 @@ internal class SubsonicApi(
                     // The server's FLAC library is the verified CD rips (LocalBeatServer serves
                     // an album from its FLAC rip when it also has an older lossy copy).
                     cdRip = s.optString("suffix").equals("flac", ignoreCase = true),
+                    energy = s.optString("energy"),
+                    tempo = s.optString("tempo"),
+                    vocal = s.optString("vocal"),
+                    familiarity = s.optString("familiarity"),
+                    occasions = occasions.joinToString("; "),
+                    songYear = s.optInt("songYear"),
                 )
             }
         }

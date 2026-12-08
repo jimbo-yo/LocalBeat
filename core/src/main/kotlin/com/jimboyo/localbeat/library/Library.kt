@@ -35,11 +35,27 @@ data class Track(
      * or a music-server song from the FLAC library (`suffix` flac). Never guessed otherwise.
      */
     val cdRip: Boolean = false,
+    /** Song-level v2 AI enrichment tags (optional, written by Studio). */
+    val energy: String = "",
+    val tempo: String = "",
+    val vocal: String = "",
+    val familiarity: String = "",
+    /** Multi-value LOCALBEAT_OCCASION tags (';'-separated), from Vorbis or OpenSubsonic `occasions`. */
+    val occasions: String = "",
+    /** Additive song-level original release year (`LOCALBEAT_SONG_YEAR`), e.g. on compilations. */
+    val songYear: Int = 0,
 ) {
     /** Who the album is filed under: the album artist, else the track artist. */
     val filedUnder: String get() = albumArtist.ifBlank { artist }
     /** Only on the music server (Connected edition), not on the phone. */
     val onServer: Boolean get() = serverSongId.isNotEmpty()
+    val genreList: List<String> get() = splitGenres(genre)
+    val moodList: List<String> get() = splitGenres(mood)
+    val occasionList: List<String> get() = splitGenres(occasions)
+    val effectiveYear: Int get() = if (songYear > 0) songYear else year
+    val decade: Int get() = if (effectiveYear > 0) effectiveYear / 10 * 10 else 0
+    val decadeLabel: String? get() = if (decade > 0) "${decade}s" else null
+    val isChristmas: Boolean get() = genreList.any { fold(it) == "christmas" }
 
     companion object {
         fun idForPath(path: String) = "t" + shortHash(path)
@@ -63,16 +79,25 @@ class Album(
     val genres: List<String> get() = tracks.flatMap { splitGenres(it.genre) }.distinctBy(::fold)
     /** Every mood any of its songs is tagged with. */
     val moods: List<String> get() = tracks.flatMap { splitGenres(it.mood) }.distinctBy(::fold)
+    /** Every occasion any of its songs is tagged with. */
+    val occasions: List<String> get() = tracks.flatMap { splitGenres(it.occasions) }.distinctBy(::fold)
     /** The decade (e.g. 1980), or 0 if no year tag. */
     val decade: Int get() = if (year > 0) year / 10 * 10 else 0
     val decadeId: String? get() = if (decade > 0) "d$decade" else null
     val decadeLabel: String? get() = if (decade > 0) "${decade}s" else null
     /** Every song is from a verified CD rip (see [Track.cdRip]). */
     val cdRip: Boolean get() = tracks.isNotEmpty() && tracks.all { it.cdRip }
+    /** Every song on the album is tagged Christmas. */
+    val isChristmas: Boolean get() = tracks.isNotEmpty() && tracks.all { it.isChristmas }
 }
 
-/** A named set of albums: a genre, a mood, or a decade. */
-class AlbumGroup(val id: String, val name: String, val albums: List<Album>)
+/** A named set of matching songs and their albums: a genre, mood, occasion, decade, or Christmas. */
+class AlbumGroup(
+    val id: String,
+    val name: String,
+    val albums: List<Album>,
+    val tracks: List<Track> = albums.flatMap { it.tracks },
+)
 
 /** A broad genre with its child subgenres (built from multi-value GENRE tags). */
 class BroadGenreGroup(
@@ -81,8 +106,9 @@ class BroadGenreGroup(
     val albums: List<Album>,
     /** Child subgenres under this broad genre, largest first then A–Z. */
     val subgenres: List<AlbumGroup>,
+    val tracks: List<Track> = albums.flatMap { it.tracks },
 ) {
-    fun asGroup(): AlbumGroup = AlbumGroup(id, name, albums)
+    fun asGroup(): AlbumGroup = AlbumGroup(id, name, albums, tracks)
 }
 
 /** "Rock; Alternative" or "Rock\u0000Alternative" (multiple tags) -> [Rock, Alternative] */
@@ -106,6 +132,8 @@ class Library(
     tracks: List<Track>,
     /** Server track ID → the phone copy that plays instead ([Library.standIns]). */
     val standIns: Map<String, String> = emptyMap(),
+    /** Whether Christmas songs are included in Shuffle all and normal Explore groups. */
+    val includeChristmas: Boolean = false,
 ) {
     /** Sorted by title. */
     val tracks: List<Track>
@@ -113,14 +141,22 @@ class Library(
     val albums: List<Album>
     /** Sorted by name. */
     val artists: List<Artist>
-    /** Every genre and subgenre tag, sorted by name. Albums in each sorted by artist, then year. */
+    /** Every genre and subgenre tag (excluding cross-cutting Christmas), sorted by name. */
     val genres: List<AlbumGroup>
     /** Two-level genre hierarchy: broad genres with their child subgenres, sorted by name. */
     val broadGenres: List<BroadGenreGroup>
-    /** Sorted by name. Albums in each sorted by artist, then year. */
+    /** Sorted by name. Each group holds its exact matching songs and their albums. */
     val moods: List<AlbumGroup>
-    /** Oldest first. Albums in each sorted by year. */
+    /** Sorted by name. Each group holds its exact matching songs and their albums. */
+    val occasions: List<AlbumGroup>
+    /** Oldest first, using each song's original year (`songYear` when set, else album `year`). */
     val decades: List<AlbumGroup>
+    /** Cross-cutting Christmas songs and albums (always available even when excluded from normal views). */
+    val christmas: AlbumGroup?
+    /** Songs eligible for Shuffle all (excludes Christmas unless [includeChristmas] is true). */
+    val shuffleAllTracks: List<Track>
+    /** Albums eligible for Random album (excludes Christmas-only albums unless [includeChristmas] is true). */
+    val randomAlbumCandidates: List<Album>
 
     private val tracksById: Map<String, Track>
     private val albumsById: Map<String, Album>
@@ -129,7 +165,9 @@ class Library(
     private val genresById: Map<String, AlbumGroup>
     private val broadGenresById: Map<String, BroadGenreGroup>
     private val moodsById: Map<String, AlbumGroup>
+    private val occasionsById: Map<String, AlbumGroup>
     private val decadesById: Map<String, AlbumGroup>
+    private val trackBroadGenre: Map<String, String>
 
     init {
         this.tracks = tracks.sortedWith(compareBy { SortKey.of(it.title) })
@@ -168,22 +206,46 @@ class Library(
         artistsById = artists.associateBy { it.id }
 
         val byArtistThenYear = compareBy<Album>({ SortKey.of(it.artist) }, { it.year }, { SortKey.of(it.title) })
-        genres = albums.flatMap { a -> a.genres.map { it to a } }
-            .groupBy { fold(it.first) }
-            .map { (key, pairs) ->
-                AlbumGroup("g" + shortHash(key), titleCase(mostCommon(pairs.map { it.first })), pairs.map { it.second }.distinct().sortedWith(byArtistThenYear))
-            }
-            .sortedBy { SortKey.of(it.name) }
+        val orderedTracks = tracks.sortedWith(
+            compareBy<Track>(
+                { SortKey.of(albumIdByTrack[it.id]?.let(albumsById::get)?.artist ?: it.filedUnder) },
+                { albumIdByTrack[it.id]?.let(albumsById::get)?.year ?: it.year },
+                { SortKey.of(albumIdByTrack[it.id]?.let(albumsById::get)?.title ?: it.album) },
+                { it.discNumber },
+                { it.trackNumber },
+                { SortKey.of(it.title) },
+            )
+        )
+        fun albumsFor(ts: List<Track>, order: Comparator<Album> = byArtistThenYear): List<Album> =
+            ts.mapNotNull { albumIdByTrack[it.id]?.let(albumsById::get) }.distinct().sortedWith(order)
 
-        // Two-level genre hierarchy: AI-enriched albums put [BroadGenre, Subgenre1, ...]
-        // in GENRE. Legacy single-genre albums whose sole genre is uniquely known as a
-        // subgenre of one broad genre in the library fold under that broad genre.
+        val xmasTracks = orderedTracks.filter { it.isChristmas }
+        christmas = if (xmasTracks.isEmpty()) null else AlbumGroup(
+            id = CHRISTMAS_ID,
+            name = "Christmas",
+            albums = albumsFor(xmasTracks),
+            tracks = xmasTracks,
+        )
+        shuffleAllTracks = if (includeChristmas) this.tracks else this.tracks.filterNot { it.isChristmas }
+        randomAlbumCandidates = (if (includeChristmas) this.albums else this.albums.filterNot { it.isChristmas })
+            .ifEmpty { this.albums }
+
+        val activeTracks = if (includeChristmas) orderedTracks else orderedTracks.filterNot { it.isChristmas }
+
+        // Song-first genres & two-level hierarchy.
+        // Cross-cutting "Christmas" is stripped so it never acts as a broad genre or claims a parent,
+        // and resolving per-song keeps mixed-genre compilations from tangling broad genres.
+        val flatGenreTracks = HashMap<String, MutableList<Track>>()
         val multiPrimaryKeys = HashSet<String>()
         val subParents = HashMap<String, MutableSet<String>>()
         val genreDisplay = HashMap<String, MutableList<String>>()
-        for (a in albums) {
-            val gs = a.genres
-            for (g in gs) genreDisplay.getOrPut(fold(g)) { ArrayList() } += g
+        for (t in activeTracks) {
+            val gs = t.genreList.filter { fold(it) != "christmas" }.distinctBy(::fold)
+            for (g in gs) {
+                val key = fold(g)
+                genreDisplay.getOrPut(key) { ArrayList() } += g
+                flatGenreTracks.getOrPut(key) { ArrayList() } += t
+            }
             if (gs.size >= 2) {
                 val pKey = fold(gs[0])
                 multiPrimaryKeys += pKey
@@ -194,50 +256,101 @@ class Library(
             }
         }
         fun genreName(key: String): String = titleCase(mostCommon(genreDisplay[key].orEmpty()))
-        val broadAlbums = HashMap<String, MutableList<Album>>()
-        val broadSubs = HashMap<String, MutableMap<String, MutableList<Album>>>()
-        for (a in albums) {
-            val gs = a.genres
+
+        genres = flatGenreTracks.map { (key, list) ->
+            AlbumGroup("g" + shortHash(key), genreName(key), albumsFor(list), list)
+        }.sortedBy { SortKey.of(it.name) }
+
+        val broadTracks = HashMap<String, MutableList<Track>>()
+        val broadSubs = HashMap<String, MutableMap<String, MutableList<Track>>>()
+        val trackBroad = HashMap<String, String>()
+        for (t in activeTracks) {
+            val gs = t.genreList.filter { fold(it) != "christmas" }.distinctBy(::fold)
             if (gs.isEmpty()) continue
             val firstKey = fold(gs[0])
             val foldedParent = if (gs.size == 1 && firstKey !in multiPrimaryKeys) subParents[firstKey]?.singleOrNull() else null
             val pKey = foldedParent ?: firstKey
-            broadAlbums.getOrPut(pKey) { ArrayList() } += a
-            val subs = if (foldedParent != null) listOf(firstKey) else gs.drop(1).map(::fold).filter { it != pKey }
+            broadTracks.getOrPut(pKey) { ArrayList() } += t
+            trackBroad[t.id] = "g" + shortHash(pKey)
+            val subs = if (foldedParent != null) listOf(firstKey) else gs.drop(1).map(::fold).filter { it != pKey }.distinct()
             val subMap = broadSubs.getOrPut(pKey) { HashMap() }
-            for (sKey in subs) subMap.getOrPut(sKey) { ArrayList() } += a
+            for (sKey in subs) subMap.getOrPut(sKey) { ArrayList() } += t
         }
-        broadGenres = broadAlbums.map { (pKey, list) ->
-            val sortedAlbums = list.distinct().sortedWith(byArtistThenYear)
+        broadGenres = broadTracks.map { (pKey, list) ->
             val subs = broadSubs[pKey].orEmpty().map { (sKey, sList) ->
-                AlbumGroup("g" + shortHash(sKey), genreName(sKey), sList.distinct().sortedWith(byArtistThenYear))
-            }.sortedWith(compareByDescending<AlbumGroup> { it.albums.size }.thenBy { SortKey.of(it.name) })
-            BroadGenreGroup("g" + shortHash(pKey), genreName(pKey), sortedAlbums, subs)
+                AlbumGroup("g" + shortHash(sKey), genreName(sKey), albumsFor(sList), sList)
+            }.sortedWith(
+                compareByDescending<AlbumGroup> { it.albums.size }
+                    .thenByDescending { it.tracks.size }
+                    .thenBy { SortKey.of(it.name) }
+            )
+            BroadGenreGroup("g" + shortHash(pKey), genreName(pKey), albumsFor(list), subs, list)
+        }.sortedBy { SortKey.of(it.name) }
+        trackBroadGenre = trackBroad
+
+        // Song-first moods
+        val moodDisplay = HashMap<String, MutableList<String>>()
+        val moodTracks = HashMap<String, MutableList<Track>>()
+        for (t in activeTracks) {
+            for (m in t.moodList.distinctBy(::fold)) {
+                val key = fold(m)
+                moodDisplay.getOrPut(key) { ArrayList() } += m
+                moodTracks.getOrPut(key) { ArrayList() } += t
+            }
+        }
+        moods = moodTracks.map { (key, list) ->
+            AlbumGroup("m" + shortHash(key), titleCase(mostCommon(moodDisplay[key].orEmpty())), albumsFor(list), list)
         }.sortedBy { SortKey.of(it.name) }
 
-        moods = albums.flatMap { a -> a.moods.map { it to a } }
-            .groupBy { fold(it.first) }
-            .map { (key, pairs) ->
-                AlbumGroup("m" + shortHash(key), titleCase(mostCommon(pairs.map { it.first })), pairs.map { it.second }.distinct().sortedWith(byArtistThenYear))
+        // Song-first occasions
+        val occasionDisplay = HashMap<String, MutableList<String>>()
+        val occasionTracks = HashMap<String, MutableList<Track>>()
+        for (t in activeTracks) {
+            for (o in t.occasionList.distinctBy(::fold)) {
+                val key = fold(o)
+                occasionDisplay.getOrPut(key) { ArrayList() } += o
+                occasionTracks.getOrPut(key) { ArrayList() } += t
             }
-            .sortedBy { SortKey.of(it.name) }
-        decades = albums.filter { it.year > 0 }
-            .groupBy { it.year / 10 * 10 }
+        }
+        occasions = occasionTracks.map { (key, list) ->
+            AlbumGroup("o" + shortHash(key), titleCase(mostCommon(occasionDisplay[key].orEmpty())), albumsFor(list), list)
+        }.sortedBy { SortKey.of(it.name) }
+
+        // Song-first decades (using songYear when set, else album year)
+        decades = activeTracks.filter { it.effectiveYear > 0 }
+            .groupBy { it.effectiveYear / 10 * 10 }
             .toSortedMap()
-            .map { (decade, list) -> AlbumGroup("d$decade", "${decade}s", list.sortedWith(compareBy({ it.year }, { SortKey.of(it.artist) }))) }
+            .map { (decade, list) ->
+                val sortedList = list.sortedWith(
+                    compareBy<Track>(
+                        { it.effectiveYear },
+                        { SortKey.of(albumIdByTrack[it.id]?.let(albumsById::get)?.artist ?: it.filedUnder) },
+                        { SortKey.of(albumIdByTrack[it.id]?.let(albumsById::get)?.title ?: it.album) },
+                        { it.discNumber },
+                        { it.trackNumber },
+                        { SortKey.of(it.title) },
+                    )
+                )
+                AlbumGroup("d$decade", "${decade}s", albumsFor(sortedList, compareBy({ it.year }, { SortKey.of(it.artist) })), sortedList)
+            }
+
         genresById = genres.associateBy { it.id }
         broadGenresById = broadGenres.associateBy { it.id }
         moodsById = moods.associateBy { it.id }
+        occasionsById = occasions.associateBy { it.id }
         decadesById = decades.associateBy { it.id }
     }
 
     fun genre(id: String): AlbumGroup? = genresById[id]
     fun broadGenre(id: String): BroadGenreGroup? = broadGenresById[id]
     fun mood(id: String): AlbumGroup? = moodsById[id]
+    fun occasion(id: String): AlbumGroup? = occasionsById[id]
     fun decade(id: String): AlbumGroup? = decadesById[id]
     fun genreByName(name: String): AlbumGroup? = genresById["g" + shortHash(fold(name))]
     fun broadGenreByName(name: String): BroadGenreGroup? = broadGenresById["g" + shortHash(fold(name))]
     fun moodByName(name: String): AlbumGroup? = moodsById["m" + shortHash(fold(name))]
+    fun occasionByName(name: String): AlbumGroup? = occasionsById["o" + shortHash(fold(name))]
+    fun broadGenreOf(track: Track): BroadGenreGroup? = trackBroadGenre[track.id]?.let(broadGenresById::get)
 
     /** A track by its path relative to Music/ (as stored in playlists). */
     fun trackByRelativePath(rel: String): Track? = tracksByRelPath[rel.lowercase(Locale.ROOT)]
@@ -266,6 +379,7 @@ class Library(
     companion object {
         const val UNKNOWN_ARTIST = "Unknown artist"
         const val VARIOUS_ARTISTS = "Various Artists"
+        const val CHRISTMAS_ID = "christmas"
         val EMPTY = Library(emptyList())
 
         fun artistId(name: String) = "r" + shortHash(fold(name))
