@@ -237,16 +237,23 @@ fun PlayButtons(
 /** A big cover tile for album grids. Long-press or tap the menu icon for actions. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AlbumTile(album: Album, subtitle: String, actions: List<Action>, showMenuButton: Boolean = true, onOpen: () -> Unit) {
+fun AlbumTile(
+    album: Album, subtitle: String, actions: List<Action>, showMenuButton: Boolean = true,
+    /** Title lines; above 1 the tile reserves them all, so tiles in a row line up. */
+    titleLines: Int = 1,
+    /** Mark music-server albums with a cloud; false marks only kept ones. */
+    showCloud: Boolean = true,
+    onOpen: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Column(Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(6.dp)) {
             AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f), maxPx = 600, cornerRadius = 8.dp)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = titleLines, minLines = titleLines, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        KeepMark(album.tracks, Modifier.padding(end = 4.dp))
+                        KeepMark(album.tracks, Modifier.padding(end = 4.dp), showCloud)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -296,11 +303,11 @@ fun TrackRow(
  * it's all kept on the phone. Nothing for albums on the phone, or partly so.
  */
 @Composable
-fun KeepMark(tracks: List<Track>, modifier: Modifier = Modifier) {
+fun KeepMark(tracks: List<Track>, modifier: Modifier = Modifier, showCloud: Boolean = true) {
     if (tracks.isEmpty() || !tracks.all { it.onServer }) return
     val kept = LocalUi.current?.offline?.ready?.let { ready -> tracks.all { it.id in ready } } == true
     if (kept) Icon(Icons.Filled.PushPin, "Kept on this phone", modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-    else Icon(Icons.Outlined.Cloud, "On the music server", modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    else if (showCloud) Icon(Icons.Outlined.Cloud, "On the music server", modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

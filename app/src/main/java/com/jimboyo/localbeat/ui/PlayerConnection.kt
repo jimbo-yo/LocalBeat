@@ -113,6 +113,29 @@ class PlayerConnection(private val context: Context) {
         c.play()
     }
 
+    /** The queue as it was, so [restore] can put it back (Undo after a page replaced it). */
+    class QueueSnapshot(val trackIds: List<String>, val index: Int, val positionMs: Long, val shuffle: Boolean, val playing: Boolean)
+
+    /** The current queue, or null when it's empty or holds something that isn't a song. */
+    fun snapshot(): QueueSnapshot? {
+        val c = controller ?: return null
+        if (c.mediaItemCount == 0) return null
+        val ids = List(c.mediaItemCount) { BrowseTree.trackIdOf(c.getMediaItemAt(it).mediaId) }
+        if (ids.any { it == null }) return null
+        return QueueSnapshot(ids.filterNotNull(), c.currentMediaItemIndex, c.currentPosition, c.shuffleModeEnabled, c.playWhenReady)
+    }
+
+    /** Puts back a [snapshot]: the same songs and song, from the same position, playing or paused as it was. */
+    fun restore(s: QueueSnapshot) {
+        val c = controller ?: return
+        c.shuffleModeEnabled = false
+        // Plain "t:<id>" items: a single item is resolved as "play", and must stay just that song.
+        c.setMediaItems(s.trackIds.map { item(BrowseTree.TRACK + it) }, s.index, s.positionMs)
+        c.shuffleModeEnabled = s.shuffle
+        c.prepare()
+        if (s.playing) c.play() else c.pause()
+    }
+
     /** Plays an explicit list of tracks (e.g. a cross-filtered genre + decade selection). */
     fun playTracks(tracks: List<com.jimboyo.localbeat.library.Track>, shuffled: Boolean = false, startIndex: Int = 0) {
         val c = controller ?: return

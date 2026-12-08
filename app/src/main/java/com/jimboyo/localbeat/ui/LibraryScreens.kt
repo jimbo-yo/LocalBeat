@@ -43,6 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Switch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -290,7 +294,30 @@ fun ChristmasPage(ui: Ui, lib: Library, group: AlbumGroup) {
         crossFilterKind = CrossFilterKind.DECADE,
         secondaryKind = CrossFilterKind.BROAD_GENRE,
         defaultViewMode = GroupViewMode.SONGS,
+        topContent = { pad -> IncludeChristmasSwitch(ui, Modifier.padding(horizontal = pad)) },
     )
+}
+
+/** Whether Christmas songs also count in Shuffle all, Random album, and the genre, mood, occasion and decade lists. */
+@Composable
+private fun IncludeChristmasSwitch(ui: Ui, modifier: Modifier = Modifier) {
+    val include by ui.app.library.includeChristmas.collectAsStateWithLifecycle()
+    Row(
+        modifier.fillMaxWidth()
+            .toggleable(value = include, role = Role.Switch) { ui.app.library.setIncludeChristmas(it) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("Include in Shuffle all and lists", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Off: Christmas songs play only from here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = include, onCheckedChange = null)
+    }
 }
 
 private enum class CrossFilterKind { NONE, DECADE, MOOD, BROAD_GENRE }
@@ -305,6 +332,8 @@ private fun FilteredGroupPage(
     crossFilterKind: CrossFilterKind,
     secondaryKind: CrossFilterKind = CrossFilterKind.NONE,
     defaultViewMode: GroupViewMode = GroupViewMode.ALBUMS,
+    /** Shown above the filters, e.g. the Christmas page's switch. */
+    topContent: (@Composable (horizontalPad: Dp) -> Unit)? = null,
 ) {
     var selectedSubId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCross by rememberSaveable { mutableStateOf<String?>(null) }
@@ -405,6 +434,7 @@ private fun FilteredGroupPage(
 
     val header: @Composable (horizontalPad: Dp) -> Unit = { horizontalPad ->
         Column(Modifier.fillMaxWidth()) {
+            topContent?.invoke(horizontalPad)
             if (subgenres.isNotEmpty()) {
                 Text(
                     "Subgenres", Modifier.padding(start = horizontalPad, top = 4.dp),
