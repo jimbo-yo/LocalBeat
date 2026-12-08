@@ -2,6 +2,8 @@
 
 package com.jimboyo.localbeat.ui
 
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -653,18 +655,17 @@ private fun CdRipBadge() {
 /** Small tappable tag pill for Genre, Mood, or Decade metadata. */
 @Composable
 internal fun TagChip(label: String, isMood: Boolean = false, onClick: () -> Unit) {
+    // Same looks as Explore's chips: moods tinted with a sage edge, everything else quieter.
+    val c = MaterialTheme.colorScheme
     AssistChip(
         onClick = onClick,
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         shape = RoundedCornerShape(12.dp),
         colors = AssistChipDefaults.assistChipColors(
-            containerColor = if (isMood) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = if (isMood) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            containerColor = if (isMood) c.secondaryContainer else c.surfaceContainerHigh,
+            labelColor = if (isMood) c.onSecondaryContainer else c.onSurface,
         ),
-        border = if (isMood) null else AssistChipDefaults.assistChipBorder(
-            enabled = true,
-            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        ),
+        border = if (isMood) BorderStroke(1.dp, c.secondary.copy(alpha = 0.4f)) else null,
     )
 }
 
