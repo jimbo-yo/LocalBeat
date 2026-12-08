@@ -282,7 +282,8 @@ class BrowseTree(
 
     // ---- turning requests into a queue ----
 
-    class Queue(val tracks: List<Track>, val startIndex: Int)
+    /** [mixed]: the songs were put in already shuffled (Shuffle all, a Shuffle button, "play driving music"). */
+    class Queue(val tracks: List<Track>, val startIndex: Int, val mixed: Boolean = false)
 
     /**
      * What to play for a requested item: a track in a list plays the list from that
@@ -303,7 +304,7 @@ class BrowseTree(
             val start = position?.takeIf { tracks.getOrNull(it)?.id == tid } ?: tracks.indexOfFirst { it.id == tid }
             return Queue(tracks, start.coerceAtLeast(0))
         }
-        return Queue(tracksFor(mediaId, lib).orEmpty(), 0)
+        return Queue(tracksFor(mediaId, lib).orEmpty(), 0, mixed = mediaId.startsWith("shuffle"))
     }
 
     /** All the songs a list-like media ID stands for. */
@@ -351,7 +352,7 @@ class BrowseTree(
         }
 
         if (listOf(q, title, artist, albumName, playlistName, genreName).all { it.isEmpty() }) {
-            return Queue(lib.shuffleAllTracks.shuffled(), 0) // "play music on LocalBeat"
+            return Queue(lib.shuffleAllTracks.shuffled(), 0, mixed = true) // "play music on LocalBeat"
         }
         if (playlistName.isNotEmpty()) {
             ranked(playlists(), playlistName) { it.name }.firstOrNull()?.let { return Queue(it.tracks(lib), 0) }
@@ -369,7 +370,7 @@ class BrowseTree(
         }
         if (genreName.isNotEmpty()) {
             val gq = stripVoiceFiller(genreName)
-            matchMoodGenreOrDecade(gq, lib)?.let { return Queue(it.shuffled(), 0) }
+            matchMoodGenreOrDecade(gq, lib)?.let { return Queue(it.shuffled(), 0, mixed = true) }
         }
         if (q.isEmpty()) return Queue(emptyList(), 0)
         // Honour EXTRA_MEDIA_FOCUS if the assistant told us what kind of thing was requested.
@@ -381,7 +382,7 @@ class BrowseTree(
             MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE ->
                 ranked(lib.albums, q) { it.title }.firstOrNull()?.let { return Queue(it.tracks, 0) }
             MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE ->
-                matchMoodGenreOrDecade(tagQ, lib)?.let { return Queue(it.shuffled(), 0) }
+                matchMoodGenreOrDecade(tagQ, lib)?.let { return Queue(it.shuffled(), 0, mixed = true) }
             MediaStore.Audio.Media.ENTRY_CONTENT_TYPE ->
                 ranked(lib.tracks, q) { it.title }.firstOrNull()?.let { return ofTrack(it) }
         }
@@ -393,11 +394,11 @@ class BrowseTree(
         val decadeHit = matchDecade(tagQ, lib)
         val best = listOfNotNull(
             ranked(playlists(), q) { it.name }.firstOrNull()?.let { score(it.name, q) + 0.1 to Queue(it.tracks(lib), 0) },
-            christmasHit?.let { 3.06 to Queue(it.tracks.shuffled(), 0) },
-            moodHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0) },
-            occasionHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0) },
-            genreHit?.let { score(it.name, tagQ) + 0.04 to Queue((lib.broadGenre(it.id)?.tracks ?: it.tracks).shuffled(), 0) },
-            decadeHit?.let { 3.03 to Queue(it.tracks.shuffled(), 0) },
+            christmasHit?.let { 3.06 to Queue(it.tracks.shuffled(), 0, mixed = true) },
+            moodHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0, mixed = true) },
+            occasionHit?.let { score(it.name, tagQ) + 0.05 to Queue(it.tracks.shuffled(), 0, mixed = true) },
+            genreHit?.let { score(it.name, tagQ) + 0.04 to Queue((lib.broadGenre(it.id)?.tracks ?: it.tracks).shuffled(), 0, mixed = true) },
+            decadeHit?.let { 3.03 to Queue(it.tracks.shuffled(), 0, mixed = true) },
             ranked(lib.artists, q) { it.name }.firstOrNull()?.let { score(it.name, q) to Queue(it.tracks, 0) },
             ranked(lib.albums, q) { it.title }.firstOrNull()?.let { score(it.title, q) - 0.1 to Queue(it.tracks, 0) },
             ranked(lib.tracks, q) { it.title }.firstOrNull()?.let { score(it.title, q) - 0.2 to ofTrack(it) },
@@ -614,6 +615,9 @@ class BrowseTree(
         const val SHUFFLE_CHRISTMAS = "shufflechristmas"
         const val SHUFFLE_DECADE = "shuffledecade:"
         const val TRACK = "t:"
+
+        /** Session extra (and request-metadata extra on a played list): the queue went in already shuffled. */
+        const val EXTRA_MIXED = "com.jimboyo.localbeat.MIXED"
 
         private val CHRISTMAS_VOICE_KEYS = setOf("christmas", "xmas", "holiday")
 
