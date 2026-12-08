@@ -19,7 +19,8 @@ object NativeTunnel {
     @JvmStatic external fun nativeStart(configJson: String): Long
     @JvmStatic external fun nativeBaseUrl(handle: Long, targetPort: Int): String?
     @JvmStatic external fun nativeState(handle: Long): Int
-    @JvmStatic external fun nativeReprobe(handle: Long)
+    @JvmStatic external fun nativeActiveEndpoint(handle: Long): String?
+    @JvmStatic external fun nativeReprobe(handle: Long, preferPublic: Boolean)
     @JvmStatic external fun nativeStop(handle: Long)
     @JvmStatic external fun nativeGenerateWgKeypair(): String?
 }
@@ -50,8 +51,14 @@ class EmbeddedTunnelBridge private constructor(
     }
 
     @Synchronized
-    fun reprobe() {
-        if (handle != 0L) NativeTunnel.nativeReprobe(handle)
+    fun activeEndpoint(): String? {
+        if (handle == 0L) return null
+        return NativeTunnel.nativeActiveEndpoint(handle)
+    }
+
+    @Synchronized
+    fun reprobe(preferPublic: Boolean = false) {
+        if (handle != 0L) NativeTunnel.nativeReprobe(handle, preferPublic)
     }
 
     @Synchronized

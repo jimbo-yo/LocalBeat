@@ -17,19 +17,22 @@ class ConnectionGate(private val steadyMs: Long, private val freshMs: Long = 60_
 
     /**
      * The phone just joined a steady network (Wi-Fi after airplane mode, arriving
-     * home): the first answer within [freshMs] connects without the wait, even if
-     * the tunnel took a few tries to come up. Dropouts on mobile data don't call
-     * this, so they still wait [steadyMs].
+     * home) or handed off between transports: the first answer within [freshMs]
+     * connects without the wait, even if the tunnel took a few tries to come up.
+     * Dropouts on mobile data don't call this, so they still wait [steadyMs].
      */
     @Synchronized
     fun newNetwork(now: Long) {
-        if (!connected) freshUntil = now + freshMs
+        freshUntil = now + freshMs
     }
 
     /** The server answered. Returns true if that (re)connects. */
     @Synchronized
     fun onSuccess(now: Long): Boolean {
-        if (connected) return false
+        if (connected) {
+            freshUntil = null
+            return false
+        }
         val fresh = freshUntil
         freshUntil = null
         if (fresh != null && now <= fresh) {

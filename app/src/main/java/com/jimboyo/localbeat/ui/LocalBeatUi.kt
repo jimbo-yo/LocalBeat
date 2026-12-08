@@ -4,19 +4,32 @@ package com.jimboyo.localbeat.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +38,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Repeat
@@ -36,20 +50,30 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +81,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -65,6 +90,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,7 +104,9 @@ import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.playlists.Playlist
 import com.jimboyo.localbeat.server.OfflineState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 sealed interface Screen {
     data class AlbumPage(val id: String) : Screen
@@ -89,6 +120,7 @@ sealed interface Screen {
     data object NowPlaying : Screen
     data object Equalizer : Screen
     data object Settings : Screen
+    data object ServerSettings : Screen
     data object KeptStorage : Screen
 }
 
@@ -131,6 +163,8 @@ class Ui(
      * returns to where it was rather than the top. Set by [LocalBeatUi].
      */
     var savedStates: SaveableStateHolder? = null
+    val snackbar = SnackbarHostState()
+    var scope: CoroutineScope? = null
 
     /** The saved-state key of the page at [i] in [stack]. */
     fun pageKey(i: Int) = "page:$dest:$i:${stack[i]}"
@@ -168,14 +202,43 @@ class Ui(
         if (d == dest) clearStack() else dest = d
     }
 
-    fun toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+    fun showMessage(
+        text: String,
+        actionLabel: String? = null,
+        duration: SnackbarDuration = SnackbarDuration.Short,
+        onAction: (() -> Unit)? = null,
+    ) {
+        val s = scope
+        if (s == null) {
+            Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+            return
+        }
+        s.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = text,
+                actionLabel = actionLabel,
+                withDismissAction = actionLabel == null,
+                duration = duration,
+            )
+            if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+        }
+    }
+
+    fun toast(text: String) = showMessage(text)
 }
 
 /** The UI state, for components deep in lists (the keep-on-phone button). */
 val LocalUi = staticCompositionLocalOf<Ui?> { null }
 
 @Composable
-fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
+fun LocalBeatUi(
+    ui: Ui,
+    hasPermission: Boolean,
+    permissionDeniedPermanently: Boolean = false,
+    onGrant: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+) {
     // Everything, for the player; the lists show what the "On this phone" switch allows.
     val library by ui.app.library.library.collectAsStateWithLifecycle()
     val shown by ui.app.library.shown.collectAsStateWithLifecycle()
@@ -184,6 +247,11 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
     val lib = shown ?: all
     val top = ui.stack.lastOrNull()
     val savedStates = rememberSaveableStateHolder()
+    val uiScope = rememberCoroutineScope()
+    DisposableEffect(uiScope) {
+        ui.scope = uiScope
+        onDispose { if (ui.scope === uiScope) ui.scope = null }
+    }
     ui.savedStates = savedStates
     val serverEnabled = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value?.enabled == true
     val serverStatus = ui.app.server?.status?.collectAsStateWithLifecycle()?.value
@@ -196,112 +264,166 @@ fun LocalBeatUi(ui: Ui, hasPermission: Boolean, onGrant: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // The player controls are always at the top, whatever screen is showing.
-            TopControls(ui, all, expanded = top == Screen.NowPlaying, showOnPhonePill = hasServerSongs)
+            TopControls(ui, all, expanded = top == Screen.NowPlaying)
             if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             ServerBanner(ui)
+            PlaylistNotices(ui)
 
             if (top == Screen.NowPlaying) {
-                NowPlayingBody(ui, all, Modifier.weight(1f).navigationBarsPadding())
+                Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+                    NowPlayingBody(ui, all, Modifier.fillMaxSize())
+                    SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp))
+                }
                 return@Column
             }
-            // Only pages opened on top get a title row (they need a back button);
-            // the main lists use the whole space.
-            if (top != null) BackBar(ui, lib, top)
-            if (top == null && ui.dest in ON_PHONE_TABS && hasServerSongs) DownloadStatus(ui)
-            if (top == null && ui.dest == Dest.LIBRARY) {
-                PrimaryTabRow(selectedTabIndex = ui.libraryTab.ordinal) {
-                    LibraryTab.entries.forEach { t ->
-                        Tab(
-                            selected = ui.libraryTab == t,
-                            onClick = { ui.libraryTab = t },
-                            text = { Text(t.label, style = MaterialTheme.typography.titleSmall) },
-                        )
-                    }
-                }
-            }
-            val stateKey = if (top != null) ui.pageKey(ui.stack.lastIndex) else ui.listKey()
-            Box(Modifier.weight(1f).fillMaxWidth()) { savedStates.SaveableStateProvider(stateKey) {
-                when {
-                    top == Screen.Settings -> SettingsScreen(ui, all)
-                    top == Screen.Equalizer -> EqualizerScreen(ui)
-                    top == Screen.KeptStorage -> KeptStorageScreen(ui, all)
-                    !hasPermission && !serverEnabled -> Message("LocalBeat needs access to your music files.", "Allow access", onGrant)
-                    library == null -> Unit
-                    all.tracks.isEmpty() && serverEnabled -> {
-                        if (serverStatus !is com.jimboyo.localbeat.server.ServerStatus.Connecting) {
-                            Message("No music found on the music server.", "Refresh") { ui.app.server?.refresh() }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wide = maxWidth >= 600.dp
+                val mainBody: @Composable (Modifier) -> Unit = { mod ->
+                    Column(mod) {
+                        // Only pages opened on top get a title row (they need a back button);
+                        // root destinations get a compact utility bar for destination context,
+                        // the "On this phone" toggle, and Settings.
+                        if (top != null) BackBar(ui, lib, top)
+                        else RootUtilityBar(ui, showOnPhoneToggle = hasServerSongs && ui.dest in ON_PHONE_TABS)
+                        if (top == null && ui.dest in ON_PHONE_TABS && hasServerSongs) DownloadStatus(ui)
+                        if (top == null && ui.dest == Dest.LIBRARY) {
+                            PrimaryTabRow(selectedTabIndex = ui.libraryTab.ordinal) {
+                                LibraryTab.entries.forEach { t ->
+                                    Tab(
+                                        selected = ui.libraryTab == t,
+                                        onClick = { ui.libraryTab = t },
+                                        text = { Text(t.label, style = MaterialTheme.typography.titleSmall) },
+                                    )
+                                }
+                            }
+                        }
+                        val stateKey = if (top != null) ui.pageKey(ui.stack.lastIndex) else ui.listKey()
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            savedStates.SaveableStateProvider(stateKey) {
+                                when {
+                                    top == Screen.Settings -> SettingsScreen(ui, all)
+                                    top == Screen.ServerSettings -> ServerSettingsScreen(ui, all)
+                                    top == Screen.Equalizer -> EqualizerScreen(ui)
+                                    top == Screen.KeptStorage -> KeptStorageScreen(ui, all)
+                                    !hasPermission && !serverEnabled -> if (permissionDeniedPermanently) {
+                                        Message("LocalBeat needs music access in Android Settings to read your files.", "Open settings", onOpenSettings)
+                                    } else {
+                                        Message("LocalBeat needs access to your music files.", "Allow access", onGrant)
+                                    }
+                                    library == null -> LoadingMessage(if (serverEnabled) "Connecting to your music server…" else "Loading your library…")
+                                    all.tracks.isEmpty() && serverEnabled -> {
+                                        if (serverStatus is com.jimboyo.localbeat.server.ServerStatus.Connecting) {
+                                            LoadingMessage("Connecting to your music server…")
+                                        } else {
+                                            Message("No music found on the music server.", "Refresh") { ui.app.server?.refresh() }
+                                        }
+                                    }
+                                    all.tracks.isEmpty() -> Message("No music found in Internal Storage/Music.", "Rescan") { ui.app.library.rescan(); ui.app.server?.refresh() }
+                                    top is Screen.AlbumPage -> lib.album(top.id)?.let { AlbumPage(ui, lib, it) } ?: Message("This album isn't available right now.", "Back", ui::back)
+                                    top is Screen.ArtistPage -> lib.artist(top.id)?.let { ArtistPage(ui, lib, it) } ?: Message("This artist isn't available right now.", "Back", ui::back)
+                                    top is Screen.BroadGenrePage -> lib.broadGenre(top.id)?.let { BroadGenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
+                                    top is Screen.GenrePage -> (lib.broadGenre(top.id)?.asGroup() ?: lib.genre(top.id))?.let { GenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
+                                    top is Screen.MoodPage -> lib.mood(top.id)?.let { MoodPage(ui, lib, it) } ?: Message("This mood isn't available right now.", "Back", ui::back)
+                                    top is Screen.DecadePage -> lib.decade(top.id)?.let { DecadePage(ui, lib, it) } ?: Message("This decade isn't available right now.", "Back", ui::back)
+                                    top == Screen.RecentPage -> AlbumGrid(ui, lib.recentlyAdded) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
+                                    top is Screen.PlaylistPage -> PlaylistPage(ui, lib, top.id)
+                                    else -> when (ui.dest) {
+                                        Dest.EXPLORE -> ExploreScreen(ui, lib)
+                                        Dest.LIBRARY -> when (ui.libraryTab) {
+                                            LibraryTab.ALBUMS -> LibraryAlbumsScreen(ui, lib)
+                                            LibraryTab.ARTISTS -> ArtistList(ui, lib)
+                                            LibraryTab.SONGS -> SongList(ui, lib)
+                                        }
+                                        Dest.PLAYLISTS -> PlaylistList(ui, lib)
+                                        Dest.SEARCH -> SearchScreen(ui, lib)
+                                    }
+                                }
+                            }
+                            SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp))
+                        }
+                        if (!wide) {
+                            NavigationBar {
+                                Dest.entries.forEach { d ->
+                                    NavigationBarItem(
+                                        selected = ui.dest == d,
+                                        onClick = { ui.go(d) },
+                                        icon = { Icon(d.icon, null) },
+                                        label = { Text(d.label, style = MaterialTheme.typography.labelMedium) },
+                                    )
+                                }
+                            }
                         }
                     }
-                    all.tracks.isEmpty() -> Message("No music found in Internal Storage/Music.", "Rescan") { ui.app.library.rescan(); ui.app.server?.refresh() }
-                    top is Screen.AlbumPage -> lib.album(top.id)?.let { AlbumPage(ui, lib, it) } ?: Message("This album isn't available right now.", "Back", ui::back)
-                    top is Screen.ArtistPage -> lib.artist(top.id)?.let { ArtistPage(ui, lib, it) } ?: Message("This artist isn't available right now.", "Back", ui::back)
-                    top is Screen.BroadGenrePage -> lib.broadGenre(top.id)?.let { BroadGenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
-                    top is Screen.GenrePage -> (lib.broadGenre(top.id)?.asGroup() ?: lib.genre(top.id))?.let { GenrePage(ui, lib, it) } ?: Message("This genre isn't available right now.", "Back", ui::back)
-                    top is Screen.MoodPage -> lib.mood(top.id)?.let { MoodPage(ui, lib, it) } ?: Message("This mood isn't available right now.", "Back", ui::back)
-                    top is Screen.DecadePage -> lib.decade(top.id)?.let { DecadePage(ui, lib, it) } ?: Message("This decade isn't available right now.", "Back", ui::back)
-                    top == Screen.RecentPage -> AlbumGrid(ui, lib.recentlyAdded) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
-                    top is Screen.PlaylistPage -> PlaylistPage(ui, lib, top.id)
-                    else -> when (ui.dest) {
-                        Dest.EXPLORE -> ExploreScreen(ui, lib)
-                        Dest.LIBRARY -> when (ui.libraryTab) {
-                            LibraryTab.ALBUMS -> LibraryAlbumsScreen(ui, lib)
-                            LibraryTab.ARTISTS -> ArtistList(ui, lib)
-                            LibraryTab.SONGS -> SongList(ui, lib)
-                        }
-                        Dest.PLAYLISTS -> PlaylistList(ui, lib)
-                        Dest.SEARCH -> SearchScreen(ui, lib)
-                    }
                 }
-            } }
-            NavigationBar {
-                Dest.entries.forEach { d ->
-                    NavigationBarItem(
-                        selected = ui.dest == d,
-                        onClick = { ui.go(d) },
-                        icon = { Icon(d.icon, null) },
-                        label = { Text(d.label, style = MaterialTheme.typography.labelMedium) },
-                    )
+                if (wide) {
+                    Row(Modifier.fillMaxSize()) {
+                        NavigationRail(Modifier.navigationBarsPadding()) {
+                            Dest.entries.forEach { d ->
+                                NavigationRailItem(
+                                    selected = ui.dest == d,
+                                    onClick = { ui.go(d) },
+                                    icon = { Icon(d.icon, null) },
+                                    label = { Text(d.label, style = MaterialTheme.typography.labelMedium) },
+                                )
+                            }
+                        }
+                        mainBody(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding())
+                    }
+                } else {
+                    mainBody(Modifier.fillMaxSize())
                 }
             }
         }
     }
 
     ui.addToPlaylist?.let { tracks -> AddToPlaylistFlow(ui, tracks) }
-    PlaylistNotices(ui)
     }
 }
 
 private val ON_PHONE_TABS = setOf(Dest.EXPLORE, Dest.LIBRARY, Dest.SEARCH)
 
 /**
- * Compact "On this phone" toggle in the top bar (Connected edition when the server has songs).
- * Highlighted when showing only music stored on this phone.
+ * Utility strip below the top player bar on root destinations: destination title,
+ * optional "On this phone" toggle (Connected edition), and Settings.
  */
 @Composable
-private fun OnPhoneTopPill(ui: Ui) {
-    val onPhone by ui.app.library.onPhoneOnly.collectAsStateWithLifecycle()
-    val connected by (ui.app.server?.connected ?: return).collectAsStateWithLifecycle()
-    val active = onPhone || !connected
-    Surface(
-        onClick = {
-            if (connected) {
-                val next = !onPhone
-                ui.app.library.setOnPhoneOnly(next)
-                ui.toast(if (next) "Showing only music on this phone" else "Showing all music")
-            }
-        },
-        enabled = connected,
-        shape = RoundedCornerShape(16.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(end = 2.dp),
+private fun RootUtilityBar(ui: Ui, showOnPhoneToggle: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                if (active) Icons.Filled.PhoneAndroid else Icons.Outlined.PhoneAndroid,
-                contentDescription = if (active) "Showing only music on this phone" else "Show only music on this phone",
-                modifier = Modifier.size(18.dp),
+        Text(ui.dest.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        val server = ui.app.server
+        if (showOnPhoneToggle && server != null) {
+            val onPhone by ui.app.library.onPhoneOnly.collectAsStateWithLifecycle()
+            val connected by server.connected.collectAsStateWithLifecycle()
+            val active = onPhone || !connected
+            FilterChip(
+                selected = active,
+                onClick = {
+                    if (connected) {
+                        val next = !onPhone
+                        ui.app.library.setOnPhoneOnly(next)
+                        ui.toast(if (next) "On this phone" else "All music")
+                    }
+                },
+                enabled = connected,
+                leadingIcon = {
+                    Icon(
+                        if (active) Icons.Filled.PhoneAndroid else Icons.Outlined.PhoneAndroid,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (!connected) {
+                    { Icon(Icons.Default.CloudOff, contentDescription = "Offline", modifier = Modifier.size(16.dp)) }
+                } else null,
+                label = { Text("On this phone") },
+                modifier = Modifier.padding(end = 4.dp),
             )
+        }
+        IconButton(onClick = { ui.open(Screen.Settings) }) {
+            Icon(Icons.Default.Settings, "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -337,7 +459,7 @@ private fun ServerBanner(ui: Ui) {
 private fun DownloadStatus(ui: Ui) {
     val off = ui.offline
     val status = when {
-        off.downloading != null -> if (off.queued == 1) "Downloading 1 song to the phone" else "Downloading ${off.queued} songs to the phone"
+        off.downloading != null -> if (off.queued == 1) "Downloading 1 song to this phone" else "Downloading ${off.queued} songs to this phone"
         else -> off.waiting
     } ?: return
     Text(
@@ -363,6 +485,7 @@ private fun BackBar(ui: Ui, lib: Library, top: Screen) {
                 Screen.NowPlaying -> ""
                 Screen.Equalizer -> "Equalizer"
                 Screen.Settings -> "Settings"
+                Screen.ServerSettings -> "Music server"
                 Screen.KeptStorage -> "Kept on this phone"
             },
             style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -380,63 +503,126 @@ private fun Message(text: String, action: String, onAction: () -> Unit) {
     }
 }
 
+@Composable
+private fun LoadingMessage(text: String) {
+    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator()
+        Spacer(Modifier.height(16.dp))
+        Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 // ---- the always-on-top player controls ----
 
 @Composable
-private fun TopControls(ui: Ui, lib: Library, expanded: Boolean, showOnPhonePill: Boolean) {
+private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
     val p = ui.player
     val track = p.currentTrackId?.let(lib::track)
     val album = track?.let(lib::albumOf)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        if (!expanded) Column {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).clickable(enabled = track != null) { ui.open(Screen.NowPlaying) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AlbumArt(album, Modifier.size(56.dp), maxPx = 200)
-                    Column(Modifier.padding(start = 10.dp, end = 4.dp)) {
-                        Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track?.let { it.artist.ifBlank { it.filedUnder } } ?: "Pick an album or song", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val density = LocalDensity.current
+    val dragThresholdPx = with(density) { 40.dp.toPx() }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+            .pointerInput(expanded, track != null) {
+                var totalDrag = 0f
+                var triggered = false
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        totalDrag = 0f
+                        triggered = false
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (triggered) return@detectVerticalDragGestures
+                        totalDrag += dragAmount
+                        if (!expanded && track != null && totalDrag > dragThresholdPx) {
+                            triggered = true
+                            ui.open(Screen.NowPlaying)
+                        } else if (expanded && totalDrag < -dragThresholdPx) {
+                            triggered = true
+                            ui.back()
+                        }
+                    },
+                )
+            },
+    ) {
+        AnimatedContent(
+            targetState = expanded,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "topControls",
+        ) { isExpanded ->
+            if (!isExpanded) Column {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).minimumInteractiveComponentSize().clickable(
+                            enabled = track != null,
+                            onClickLabel = "Open Now Playing and queue",
+                        ) { ui.open(Screen.NowPlaying) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AlbumArt(album, Modifier.size(52.dp), maxPx = 200)
+                        Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
+                            Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track?.let { it.artist.ifBlank { it.filedUnder } } ?: "Pick an album or song", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (track != null) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 4.dp).size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    PlayPauseButton(p.isPlaying, p::togglePlay, size = 48.dp, iconSize = 28.dp, enabled = track != null)
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = { p.next() }, enabled = track != null) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(28.dp)) }
+                }
+                Progress(p) { pos, dur ->
+                    PrismProgress(if (dur > 0) pos.toFloat() / dur else 0f)
+                }
+            } else Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = ui::back) { Icon(Icons.Default.KeyboardArrowUp, "Close Now Playing") }
+                    Column(Modifier.weight(1f).padding(start = 4.dp, top = 8.dp)) {
+                        Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(track?.let { it.artist.ifBlank { it.filedUnder } }, track?.album?.ifBlank { null }, album?.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val eq by ui.app.equalizer.state.collectAsStateWithLifecycle()
+                    IconButton(onClick = { ui.open(Screen.Equalizer) }, Modifier.padding(top = 4.dp)) {
+                        Icon(Icons.Default.GraphicEq, "Equalizer", tint = if (eq.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                IconButton(onClick = { p.previous() }, enabled = track != null, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(28.dp)) }
-                PlayPauseButton(p.isPlaying, p::togglePlay, size = 48.dp, iconSize = 28.dp, enabled = track != null)
-                IconButton(onClick = { p.next() }, enabled = track != null, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(28.dp)) }
-                if (showOnPhonePill) OnPhoneTopPill(ui)
-                IconButton(onClick = { ui.open(Screen.Settings) }, Modifier.size(38.dp)) {
-                    Icon(Icons.Default.Settings, "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Progress(p) { pos, dur ->
-                PrismProgress(if (dur > 0) pos.toFloat() / dur else 0f)
-            }
-        } else Column(Modifier.padding(start = 4.dp, end = 16.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = ui::back) { Icon(Icons.Default.KeyboardArrowDown, "Close") }
-                Column(Modifier.weight(1f).padding(start = 4.dp, top = 8.dp)) {
-                    Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        listOfNotNull(track?.let { it.artist.ifBlank { it.filedUnder } }, track?.album?.ifBlank { null }, album?.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val eq by ui.app.equalizer.state.collectAsStateWithLifecycle()
-                IconButton(onClick = { ui.open(Screen.Equalizer) }, Modifier.padding(top = 4.dp)) {
-                    Icon(Icons.Default.GraphicEq, "Equalizer", tint = if (eq.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Column(Modifier.padding(start = 12.dp)) {
-                Progress(p) { pos, dur -> SeekBar(p, pos, dur) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    Toggle(Icons.Default.Shuffle, "Shuffle", p.shuffle, p::toggleShuffle)
-                    IconButton(onClick = { p.previous() }, Modifier.size(60.dp)) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(40.dp)) }
-                    PlayPauseButton(p.isPlaying, p::togglePlay, size = 76.dp, iconSize = 44.dp)
-                    IconButton(onClick = { p.next() }, Modifier.size(60.dp)) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(40.dp)) }
-                    Toggle(
-                        if (p.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, "Repeat",
-                        p.repeatMode != Player.REPEAT_MODE_OFF, p::cycleRepeat,
-                    )
+                Column(Modifier.padding(horizontal = 12.dp)) {
+                    Progress(p) { pos, dur -> SeekBar(p, pos, dur) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Toggle(
+                            Icons.Default.Shuffle,
+                            "Shuffle",
+                            p.shuffle,
+                            stateDesc = if (p.shuffle) "On" else "Off",
+                            onClick = p::toggleShuffle,
+                        )
+                        IconButton(onClick = { p.previous() }, Modifier.size(60.dp), enabled = track != null) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(40.dp)) }
+                        PlayPauseButton(p.isPlaying, p::togglePlay, size = 76.dp, iconSize = 44.dp, enabled = track != null)
+                        IconButton(onClick = { p.next() }, Modifier.size(60.dp), enabled = track != null) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(40.dp)) }
+                        Toggle(
+                            if (p.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            "Repeat",
+                            p.repeatMode != Player.REPEAT_MODE_OFF,
+                            stateDesc = when (p.repeatMode) {
+                                Player.REPEAT_MODE_ONE -> "One"
+                                Player.REPEAT_MODE_ALL -> "All"
+                                else -> "Off"
+                            },
+                            onClick = p::cycleRepeat,
+                        )
+                    }
                 }
             }
         }
@@ -453,18 +639,26 @@ private fun SeekBar(p: PlayerConnection, pos: Long, dur: Long) {
             onValueChange = { dragging = true; dragValue = it },
             onValueChangeFinished = { p.seekTo((dragValue * dur).toLong()); dragging = false },
         )
-        Row(Modifier.fillMaxWidth()) {
-            Text(duration(if (dragging) (dragValue * dur).toLong() else pos), style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth().offset(y = (-6).dp)) {
+            Text(
+                duration(if (dragging) (dragValue * dur).toLong() else pos),
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.weight(1f))
-            Text(duration(dur), style = MaterialTheme.typography.bodySmall)
+            Text(
+                duration(dur),
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(icon, label, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+private fun Toggle(icon: ImageVector, label: String, on: Boolean, stateDesc: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { stateDescription = stateDesc }) {
+        Icon(icon, label, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f))
     }
 }
 

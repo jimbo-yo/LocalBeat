@@ -71,9 +71,9 @@ private fun bounce(ms: Int): InfiniteRepeatableSpec<Float> = infiniteRepeatable(
 
 /** Bars over a cover thumbnail, on a dimmed background so they show on any art. */
 @Composable
-fun PlayingOverlay(modifier: Modifier = Modifier) {
+fun PlayingOverlay(modifier: Modifier = Modifier, cornerRadius: Dp = 6.dp) {
     Box(
-        modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), RoundedCornerShape(4.dp)),
+        modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center,
     ) { PlayingBars() }
 }

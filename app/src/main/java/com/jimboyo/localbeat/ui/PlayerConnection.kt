@@ -159,6 +159,9 @@ class PlayerConnection(private val context: Context) {
     fun removeAt(index: Int) = controller?.let {
         if (index in 0 until it.mediaItemCount) it.removeMediaItem(index)
     }
+    fun insertAt(index: Int, trackId: String) = controller?.let {
+        it.addMediaItem(index.coerceIn(0, it.mediaItemCount), item(BrowseTree.TRACK + trackId))
+    }
     fun move(from: Int, to: Int) = controller?.let {
         if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount && from != to) it.moveMediaItem(from, to)
     }
@@ -167,6 +170,17 @@ class PlayerConnection(private val context: Context) {
         val c = controller ?: return
         if (c.currentMediaItemIndex + 1 < c.mediaItemCount) c.removeMediaItems(c.currentMediaItemIndex + 1, c.mediaItemCount)
         if (c.currentMediaItemIndex > 0) c.removeMediaItems(0, c.currentMediaItemIndex)
+    }
+    /** Restores tracks before and after the current song (Undo for [clearUpcoming]). */
+    fun restoreAroundCurrent(before: List<String>, after: List<String>) {
+        val c = controller ?: return
+        if (after.isNotEmpty()) {
+            val afterPos = (c.currentMediaItemIndex + 1).coerceIn(0, c.mediaItemCount)
+            c.addMediaItems(afterPos, after.map { item(BrowseTree.TRACK + it) })
+        }
+        if (before.isNotEmpty()) {
+            c.addMediaItems(0, before.map { item(BrowseTree.TRACK + it) })
+        }
     }
 
     fun togglePlay() {

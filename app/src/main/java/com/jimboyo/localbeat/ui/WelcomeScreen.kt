@@ -7,9 +7,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,88 +64,101 @@ fun WelcomeScreen(
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().padding(28.dp),
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(28.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Welcome to LocalBeat", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Scan an invite QR code with your camera, or paste your invite link below to connect to your music server.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-
-            if (busy) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Connecting to your music server…", style = MaterialTheme.typography.bodyLarge)
-                }
-            } else {
-                OutlinedButton(
-                    onClick = {
-                        val clip = clipboard.getText()?.text.orEmpty()
-                        if (clip.isNotBlank()) {
-                            input = clip
-                            error = null
-                        } else {
-                            error = "Clipboard is empty"
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Paste invite from clipboard")
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it; error = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    maxLines = 4,
-                    label = { Text("Invite link") },
-                    placeholder = { Text("Paste your invite link (or the whole message)") },
-                )
-                Spacer(Modifier.height(8.dp))
-                when {
-                    parsed?.isSuccess == true -> Text(
-                        "Invite ready",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    parsed?.isFailure == true -> Text(
-                        parsed.exceptionOrNull()?.message ?: "Invalid invite link",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (error != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+            Column(
+                Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LocalBeatMark(size = 56.dp)
                 Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            val res = server.claimInvite(input)
-                            busy = false
-                            res.onSuccess { onDone() }
-                                .onFailure { error = it.message ?: "Couldn't claim invite" }
-                        }
-                    },
-                    enabled = parsed?.isSuccess == true,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Connect")
-                }
-                Spacer(Modifier.height(20.dp))
-                TextButton(onClick = onLocalOnly) {
-                    Text("Use without a server", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Welcome to LocalBeat", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Scan an invite QR code with your camera, or paste your invite link below to connect to your music server.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
+
+                if (busy) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Connecting to your music server…", style = MaterialTheme.typography.bodyLarge)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            if (clip.isNotBlank()) {
+                                input = clip
+                                error = null
+                            } else {
+                                error = "Clipboard is empty"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Paste invite from clipboard")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it; error = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4,
+                        label = { Text("Invite link") },
+                        placeholder = { Text("Paste your invite link (or the whole message)") },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    when {
+                        parsed?.isSuccess == true -> Text(
+                            "Invite ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        parsed?.isFailure == true -> Text(
+                            parsed.exceptionOrNull()?.message ?: "Invalid invite link",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (error != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    PrismPill(
+                        onClick = {
+                            busy = true
+                            error = null
+                            scope.launch {
+                                val res = server.claimInvite(input)
+                                busy = false
+                                res.onSuccess { onDone() }
+                                    .onFailure { error = it.message ?: "Couldn't claim invite" }
+                            }
+                        },
+                        enabled = parsed?.isSuccess == true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Connect", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    TextButton(onClick = onLocalOnly) {
+                        Text("Use without a music server", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

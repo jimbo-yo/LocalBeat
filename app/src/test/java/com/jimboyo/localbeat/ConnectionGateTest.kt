@@ -102,4 +102,31 @@ class ConnectionGateTest {
         assertFalse(g.onSuccess(25_000))
         assertTrue(g.onSuccess(20_000 + steady))
     }
+
+    @Test fun handoffWhileConnectedRecoversAfterTransientFailure() {
+        val g = ConnectionGate(steady)
+        g.connectNow()
+        // Transport handoff while already connected arms freshUntil.
+        g.newNetwork(10_000)
+        assertTrue(g.onFailure(11_000))
+        // Recovers immediately on the first answer within freshMs without waiting 2 min.
+        assertTrue(g.onSuccess(15_000))
+        assertTrue(g.connected)
+        // Grace window was consumed: a subsequent dropout must wait steadyMs.
+        assertTrue(g.onFailure(20_000))
+        assertFalse(g.onSuccess(25_000))
+        assertTrue(g.onSuccess(20_000 + steady))
+    }
+
+    @Test fun cleanHandoffClearsFreshUntil() {
+        val g = ConnectionGate(steady)
+        g.connectNow()
+        g.newNetwork(10_000)
+        // Clean handoff: server answers while still marked connected.
+        assertFalse(g.onSuccess(12_000))
+        // Subsequent dropout later within 60 s must wait steadyMs (freshUntil was cleared).
+        assertTrue(g.onFailure(20_000))
+        assertFalse(g.onSuccess(25_000))
+        assertTrue(g.onSuccess(20_000 + steady))
+    }
 }

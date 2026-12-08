@@ -24,6 +24,11 @@ class PlaylistStore(private val context: Context) {
     fun rename(id: String, name: String) = update(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
     fun add(id: String, entries: List<String>) = update(id) { it.copy(entries = it.entries + entries) }
     fun removeAt(id: String, index: Int) = update(id) { p -> p.copy(entries = p.entries.filterIndexed { i, _ -> i != index }) }
+    fun insertAt(id: String, index: Int, entry: String) = update(id) { p ->
+        val list = p.entries.toMutableList()
+        list.add(index.coerceIn(0, list.size), entry)
+        p.copy(entries = list)
+    }
     fun move(id: String, from: Int, to: Int) = update(id) { p ->
         if (from !in p.entries.indices || to !in p.entries.indices || from == to) return@update p
         p.copy(entries = p.entries.toMutableList().apply { add(to, removeAt(from)) })

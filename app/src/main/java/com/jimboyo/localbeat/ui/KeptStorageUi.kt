@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jimboyo.localbeat.library.Library
@@ -85,11 +87,10 @@ fun PhoneStorageBar(
                 )
             }
             if (keptFrac > 0f) {
+                val mod = Modifier.weight(keptFrac).fillMaxHeight()
                 Box(
-                    Modifier
-                        .weight(keptFrac)
-                        .fillMaxHeight()
-                        .background(Prism.gradient),
+                    if (LocalPrism.current) mod.background(Prism.gradient)
+                    else mod.background(MaterialTheme.colorScheme.primary),
                 )
             }
             if (freeFrac > 0f) {
@@ -103,17 +104,22 @@ fun PhoneStorageBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Prism.accent))
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (LocalPrism.current) Prism.accent else MaterialTheme.colorScheme.primary),
+                )
                 Text(
                     "Kept ${KeptStorageStats.formatBytes(keptBytes)}",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             if (storage.totalBytes > 0L) {
                 Text(
                     "${KeptStorageStats.formatBytes(storage.freeBytes)} free of ${KeptStorageStats.formatBytes(storage.totalBytes)}",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -131,65 +137,63 @@ private fun keptCountLine(summary: KeptSummary, queued: Int, waiting: String?): 
     ).joinToString(" · ")
 
 /**
- * Compact tappable Kept storage banner shown in Library when Kept items exist
- * (or when "On this phone" is active). Tapping opens the full management screen.
+ * Compact tappable Kept storage strip shown in Library while viewing "On this phone"
+ * or while downloads are queued. Tapping opens the full management screen.
  */
 @Composable
-fun KeptStorageSummaryBar(ui: Ui, lib: Library, modifier: Modifier = Modifier) {
+fun KeptStorageSummaryBar(ui: Ui, lib: Library, modifier: Modifier = Modifier, horizontalPadding: Dp = 16.dp) {
     val server = ui.app.server ?: return
     val off by server.offline.collectAsStateWithLifecycle()
     val onPhone by ui.app.library.onPhoneOnly.collectAsStateWithLifecycle()
-    if (off.pinned.isEmpty() && off.keptAlbums.isEmpty() && off.keptPlaylists.isEmpty() && !onPhone) return
+    if (!onPhone && off.queued == 0) return
 
-    val context = LocalContext.current
     val playlists = ui.app.allPlaylists()
     val summary = remember(off, lib, playlists) { KeptStorageStats.build(off, lib, playlists) }
-    val storage = remember(off.bytes) { DeviceStorage.of(context.filesDir) }
+    val detail = if (summary.isEmpty) {
+        "Nothing kept yet"
+    } else {
+        listOfNotNull(
+            plural(summary.readySongs, "song"),
+            KeptStorageStats.formatBytes(summary.keptBytes),
+            off.queued.takeIf { it > 0 }?.let { "$it queued" },
+        ).joinToString(" · ")
+    }
 
     Surface(
         onClick = { ui.open(Screen.KeptStorage) },
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = horizontalPadding, vertical = 4.dp),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.PhoneAndroid,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Kept on this phone",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    KeptStorageStats.formatBytes(summary.keptBytes),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Manage kept music",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.height(2.dp))
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.PhoneAndroid,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Kept on this phone", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.width(8.dp))
             Text(
-                if (summary.isEmpty) "Nothing kept yet" else keptCountLine(summary, off.queued, off.waiting),
-                style = MaterialTheme.typography.bodySmall,
+                detail,
+                style = MaterialTheme.typography.bodySmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(8.dp))
-            PhoneStorageBar(keptBytes = summary.keptBytes, storage = storage)
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Manage kept music",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -249,13 +253,13 @@ fun KeptStorageCard(
 
     if (confirmRemoveAll) {
         ConfirmDialog(
-            title = "Remove all from phone?",
+            title = "Remove all from this phone?",
             text = "The songs stay on the music server; they just won't play without it.",
             confirm = "Remove all",
             onDismiss = { confirmRemoveAll = false },
         ) {
             server.clearAllKept()
-            ui.toast("Removed all kept music from phone")
+            ui.toast("Removed all kept music from this phone")
         }
     }
 }
@@ -316,7 +320,12 @@ fun KeptStorageScreen(ui: Ui, lib: Library) {
                             KeptItemKind.ALBUM -> server.unkeepAlbums(listOf(item.id))
                             KeptItemKind.PLAYLIST -> server.unkeepPlaylist(item.id)
                         }
-                        ui.toast("Removed ${item.title} from phone")
+                        ui.showMessage("Removed ${item.title} from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                            when (item.kind) {
+                                KeptItemKind.ALBUM -> server.keepAlbums(listOf(item.id))
+                                KeptItemKind.PLAYLIST -> server.keepPlaylist(item.id)
+                            }
+                        }
                     },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -391,7 +400,7 @@ private fun KeptItemRow(
         Spacer(Modifier.width(8.dp))
         Text(
             KeptStorageStats.formatBytes(item.bytes),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.tabular(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         IconButton(onClick = onRemove) {

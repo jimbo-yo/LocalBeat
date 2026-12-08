@@ -4,15 +4,16 @@
 //!   - `nativeStart(configJson) -> handle (jlong, 0 on error)`
 //!   - `nativeBaseUrl(handle, targetPort) -> "http://127.0.0.1:<port>/p/<token>/<targetPort>"`
 //!   - `nativeState(handle) -> 0 Connecting | 1 Connected(Lan) | 2 Connected(Public) | 3 Stalled`
-//!   - `nativeReprobe(handle)` (called from Android ConnectivityManager.NetworkCallback)
+//!   - `nativeActiveEndpoint(handle) -> active "ip:port" (or null if not connected yet)`
+//!   - `nativeReprobe(handle, preferPublic)` (called from Android ConnectivityManager.NetworkCallback)
 //!   - `nativeStop(handle)`
 //!   - `nativeGenerateWgKeypair() -> "{\"private\":\"...\",\"public\":\"...\"}"`
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey as WgPublicKey, StaticSecret as WgStaticSecret};
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use serde::{Deserialize, Serialize};
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -33,9 +34,33 @@ use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, Ipv4Address};
 const SERVER_TUNNEL_IP: &str = "10.8.0.1";
 const WG_MTU: usize = 1280;
 const LAN_HEAD_START: Duration = Duration::from_millis(150);
+const DNS_RETRY_AFTER: Duration = Duration::from_secs(3);
 const STALL_REPROBE_AFTER: Duration = Duration::from_secs(12);
 const STALL_REPORT_AFTER: Duration = Duration::from_secs(25);
 const TCP_BUF_SIZE: usize = 64 * 1024;
+
+const REPROBE_NONE: u8 = 0;
+const REPROBE_NORMAL: u8 = 1;
+const REPROBE_PREFER_PUBLIC: u8 = 2;
+
+#[cfg(target_os = "android")]
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(prio: i32, tag: *const u8, text: *const u8) -> i32;
+}
+
+fn wg_log(msg: &str) {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(cmsg) = std::ffi::CString::new(msg.replace('\0', " ")) {
+            unsafe {
+                __android_log_write(4, b"LocalBeat\0".as_ptr(), cmsg.as_ptr() as *const u8);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = msg;
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TunnelConfig {
@@ -82,8 +107,9 @@ pub struct Bridge {
     port: u16,
     token: String,
     state: Arc<AtomicU8>,
+    active_endpoint: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
-    reprobe_flag: Arc<AtomicBool>,
+    reprobe_mode: Arc<AtomicU8>,
     listener_thread: Option<JoinHandle<()>>,
     engine_thread: Option<JoinHandle<()>>,
 }
@@ -111,8 +137,7 @@ impl Bridge {
             0,
             None,
         );
-        let udp = UdpSocket::bind("0.0.0.0:0").context("binding UDP")?;
-        udp.set_nonblocking(true)?;
+        let udp = UdpTransport::bind().context("binding UDP")?;
 
         let listener = TcpListener::bind("127.0.0.1:0").context("binding loopback")?;
         let port = listener.local_addr()?.port();
@@ -120,16 +145,29 @@ impl Bridge {
 
         let token = random_token()?;
         let state = Arc::new(AtomicU8::new(LinkState::Connecting as u8));
+        let active_endpoint = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let reprobe_flag = Arc::new(AtomicBool::new(false));
+        let reprobe_mode = Arc::new(AtomicU8::new(REPROBE_NONE));
         let (conn_tx, conn_rx) = mpsc::channel::<NewConn>();
 
-        let (es, estop, erp) = (Arc::clone(&state), Arc::clone(&stop), Arc::clone(&reprobe_flag));
+        let (es, ea, estop, erp) = (
+            Arc::clone(&state),
+            Arc::clone(&active_endpoint),
+            Arc::clone(&stop),
+            Arc::clone(&reprobe_mode),
+        );
         let (lan, pub_ep) = (cfg.endpoint_lan.clone(), cfg.endpoint_public.clone());
+        wg_log(&format!(
+            "wg: starting bridge v4={} v6={} lan={:?} pub={:?}",
+            udp.v4.is_some(),
+            udp.v6.is_some(),
+            lan,
+            pub_ep
+        ));
         let engine_thread = thread::Builder::new()
             .name("lb-wg".into())
             .spawn(move || {
-                run_engine(tunn, udp, local_ip, prefix, server_ip, lan, pub_ep, conn_rx, es, estop, erp);
+                run_engine(tunn, udp, local_ip, prefix, server_ip, lan, pub_ep, conn_rx, es, ea, estop, erp);
             })?;
 
         let (ls, lstop, ltok) = (Arc::clone(&state), Arc::clone(&stop), token.clone());
@@ -141,8 +179,9 @@ impl Bridge {
             port,
             token,
             state,
+            active_endpoint,
             stop,
-            reprobe_flag,
+            reprobe_mode,
             listener_thread: Some(listener_thread),
             engine_thread: Some(engine_thread),
         })
@@ -156,8 +195,13 @@ impl Bridge {
         LinkState::from_u8(self.state.load(Ordering::Relaxed))
     }
 
-    pub fn reprobe(&self) {
-        self.reprobe_flag.store(true, Ordering::Relaxed);
+    pub fn active_endpoint(&self) -> Option<String> {
+        self.active_endpoint.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn reprobe(&self, prefer_public: bool) {
+        let mode = if prefer_public { REPROBE_PREFER_PUBLIC } else { REPROBE_NORMAL };
+        self.reprobe_mode.store(mode, Ordering::Relaxed);
     }
 }
 
@@ -241,16 +285,33 @@ pub extern "system" fn Java_com_jimboyo_localbeat_server_NativeTunnel_nativeStat
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_jimboyo_localbeat_server_NativeTunnel_nativeActiveEndpoint(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let bridge = unsafe { &*(handle as *const Bridge) };
+    let Some(ep) = bridge.active_endpoint() else {
+        return std::ptr::null_mut();
+    };
+    env.new_string(ep).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_jimboyo_localbeat_server_NativeTunnel_nativeReprobe(
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
+    prefer_public: jboolean,
 ) {
     if handle == 0 {
         return;
     }
     let bridge = unsafe { &*(handle as *const Bridge) };
-    bridge.reprobe();
+    bridge.reprobe(prefer_public != 0);
 }
 
 #[unsafe(no_mangle)]
@@ -482,80 +543,231 @@ impl Device for WgIpDevice {
     }
 }
 
+struct UdpTransport {
+    v4: Option<UdpSocket>,
+    v6: Option<UdpSocket>,
+}
+
+impl UdpTransport {
+    fn bind() -> Result<Self> {
+        let v4 = UdpSocket::bind("0.0.0.0:0").ok().filter(|s| s.set_nonblocking(true).is_ok());
+        let v6 = UdpSocket::bind("[::]:0").ok().filter(|s| s.set_nonblocking(true).is_ok());
+        if v4.is_none() && v6.is_none() {
+            bail!("failed to bind either IPv4 or IPv6 UDP socket");
+        }
+        Ok(UdpTransport { v4, v6 })
+    }
+
+    fn send_to(&self, pkt: &[u8], addr: SocketAddr) -> io::Result<usize> {
+        match addr {
+            SocketAddr::V4(_) => match self.v4 {
+                Some(ref s) => s.send_to(pkt, addr),
+                None => Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no IPv4 UDP socket")),
+            },
+            SocketAddr::V6(_) => match self.v6 {
+                Some(ref s) => s.send_to(pkt, addr),
+                None => Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no IPv6 UDP socket")),
+            },
+        }
+    }
+
+    fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        if let Some(ref s) = self.v4
+            && let Ok(r) = s.recv_from(buf)
+        {
+            return Ok(r);
+        }
+        if let Some(ref s) = self.v6 {
+            return s.recv_from(buf);
+        }
+        Err(io::Error::from(io::ErrorKind::WouldBlock))
+    }
+}
+
+fn normalize_addr(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+            Some(v4) => SocketAddr::new(IpAddr::V4(v4), v6.port()),
+            None => SocketAddr::V6(v6),
+        },
+        v4 => v4,
+    }
+}
+
+fn resolve_udp_all(spec: &str) -> Vec<SocketAddr> {
+    let Ok(iter) = spec.trim().to_socket_addrs() else {
+        return Vec::new();
+    };
+    let mut v4s = Vec::new();
+    let mut v6s = Vec::new();
+    for a in iter {
+        let norm = normalize_addr(a);
+        match norm {
+            SocketAddr::V4(_) => {
+                if v4s.len() < 2 && !v4s.contains(&norm) {
+                    v4s.push(norm);
+                }
+            }
+            SocketAddr::V6(_) => {
+                if v6s.len() < 2 && !v6s.contains(&norm) {
+                    v6s.push(norm);
+                }
+            }
+        }
+    }
+    v6s.into_iter().chain(v4s).collect()
+}
+
+struct HealthAction {
+    send_pending_pub: Option<Vec<u8>>,
+    rebind_and_handshake: bool,
+    state: LinkState,
+}
+
 struct EndpointSelector {
     lan_spec: Option<String>,
     pub_spec: Option<String>,
-    lan_addr: Option<SocketAddr>,
-    pub_addr: Option<SocketAddr>,
+    lan_addrs: Vec<SocketAddr>,
+    pub_addrs: Vec<SocketAddr>,
+    pub_dns_stale: bool,
     active: Option<(LinkState, SocketAddr)>,
     probe_started_at: Option<Instant>,
+    last_probe_attempt_at: Option<Instant>,
+    prefer_public: bool,
     pub_probed: bool,
+    pending_pub_init: Option<Vec<u8>>,
     last_rx_at: Option<Instant>,
     last_tx_at: Option<Instant>,
     first_unanswered_at: Option<Instant>,
+    logged_send_err: bool,
 }
 
 impl EndpointSelector {
-    fn new(lan_spec: Option<String>, pub_spec: Option<String>) -> Self {
+    fn new(lan_spec: Option<String>, pub_spec: Option<String>, now: Instant) -> Self {
         let mut s = EndpointSelector {
             lan_spec,
             pub_spec,
-            lan_addr: None,
-            pub_addr: None,
+            lan_addrs: Vec::new(),
+            pub_addrs: Vec::new(),
+            pub_dns_stale: false,
             active: None,
-            probe_started_at: Some(Instant::now()),
+            probe_started_at: Some(now),
+            last_probe_attempt_at: Some(now),
+            prefer_public: false,
             pub_probed: false,
+            pending_pub_init: None,
             last_rx_at: None,
             last_tx_at: None,
             first_unanswered_at: None,
+            logged_send_err: false,
         };
         s.resolve();
         s
     }
 
     fn resolve(&mut self) {
-        self.lan_addr = self.lan_spec.as_deref().and_then(resolve_udp);
-        self.pub_addr = self.pub_spec.as_deref().and_then(resolve_udp);
+        if let Some(spec) = self.lan_spec.as_deref()
+            && !spec.trim().is_empty()
+        {
+            let fresh = resolve_udp_all(spec);
+            if !fresh.is_empty() {
+                self.lan_addrs = fresh;
+            }
+        }
+        if let Some(spec) = self.pub_spec.as_deref()
+            && !spec.trim().is_empty()
+        {
+            let fresh = resolve_udp_all(spec);
+            if fresh.is_empty() {
+                self.pub_dns_stale = true;
+            } else {
+                self.pub_addrs = fresh;
+                self.pub_dns_stale = false;
+            }
+        } else {
+            self.pub_dns_stale = false;
+        }
     }
 
-    fn start_reprobe(&mut self, now: Instant, drop_active: bool) {
+    fn start_reprobe(&mut self, now: Instant, drop_active: bool, prefer_public: bool) {
         self.resolve();
         if drop_active {
             self.active = None;
         }
         self.probe_started_at = Some(now);
+        self.last_probe_attempt_at = Some(now);
+        self.prefer_public = prefer_public;
         self.pub_probed = false;
+        self.pending_pub_init = None;
+        self.logged_send_err = false;
     }
 
-    fn send_packet(&mut self, udp: &UdpSocket, pkt: &[u8], now: Instant) {
+    fn send_one(&mut self, udp: &UdpTransport, pkt: &[u8], addr: SocketAddr) {
+        if let Err(e) = udp.send_to(pkt, addr)
+            && !self.logged_send_err
+        {
+            self.logged_send_err = true;
+            wg_log(&format!("wg: send_to({addr}) failed: {e}"));
+        }
+    }
+
+    fn send_to_pub(&mut self, udp: &UdpTransport, pkt: &[u8], now: Instant) {
         self.last_tx_at = Some(now);
         if self.first_unanswered_at.is_none() {
+            self.first_unanswered_at = Some(now);
+        }
+        let addrs = self.pub_addrs.clone();
+        for addr in addrs {
+            self.send_one(udp, pkt, addr);
+        }
+    }
+
+    fn send_packet(&mut self, udp: &UdpTransport, pkt: &[u8], now: Instant, expects_reply: bool) {
+        self.last_tx_at = Some(now);
+        if expects_reply && self.first_unanswered_at.is_none() {
             self.first_unanswered_at = Some(now);
         }
         if self.probe_started_at.is_none()
             && let Some((_, addr)) = self.active
         {
-            let _ = udp.send_to(pkt, addr);
+            self.send_one(udp, pkt, addr);
             return;
         }
         let elapsed = self.probe_started_at.map(|t| now.saturating_duration_since(t)).unwrap_or_default();
-        if let Some(lan) = self.lan_addr {
-            let _ = udp.send_to(pkt, lan);
+        let has_pub_spec = self.pub_spec.as_deref().is_some_and(|s| !s.trim().is_empty());
+        if !self.prefer_public || !has_pub_spec {
+            let lans = self.lan_addrs.clone();
+            for lan in lans {
+                self.send_one(udp, pkt, lan);
+            }
         }
-        if let Some(pub_a) = self.pub_addr
-            && (self.lan_addr.is_none() || elapsed >= LAN_HEAD_START)
-        {
-            let _ = udp.send_to(pkt, pub_a);
-            self.pub_probed = true;
+        let skip_lan_wait = self.prefer_public || self.lan_addrs.is_empty() || elapsed >= LAN_HEAD_START;
+        if skip_lan_wait {
+            let pubs = self.pub_addrs.clone();
+            for pub_a in pubs {
+                self.send_one(udp, pkt, pub_a);
+            }
+            if !self.pub_addrs.is_empty() {
+                self.pub_probed = true;
+                self.pending_pub_init = None;
+            }
+        } else if pkt.first() == Some(&1) {
+            self.pending_pub_init = Some(pkt.to_vec());
         }
     }
 
     fn on_valid_rx(&mut self, src: SocketAddr, now: Instant) -> LinkState {
         self.last_rx_at = Some(now);
         self.first_unanswered_at = None;
-        let kind = if self.lan_addr == Some(src) {
+        self.probe_started_at = None;
+        self.last_probe_attempt_at = None;
+        self.pending_pub_init = None;
+        self.pub_dns_stale = false;
+        self.logged_send_err = false;
+        let norm = normalize_addr(src);
+        let kind = if self.lan_addrs.contains(&norm) {
             LinkState::ConnectedLan
-        } else if self.pub_addr == Some(src) {
+        } else if self.pub_addrs.contains(&norm) {
             LinkState::ConnectedPublic
         } else if let Some((k, _)) = self.active {
             k
@@ -563,33 +775,49 @@ impl EndpointSelector {
             LinkState::ConnectedPublic
         };
         self.active = Some((kind, src));
-        self.probe_started_at = None;
         kind
     }
 
-    fn check_health(&mut self, now: Instant) -> (bool, bool, LinkState) {
-        let mut kick = false;
-        let mut rebind = false;
+    fn check_health(&mut self, now: Instant) -> HealthAction {
+        let mut send_pending_pub = None;
+        let mut rebind_and_handshake = false;
+        let has_pub_spec = self.pub_spec.as_deref().is_some_and(|s| !s.trim().is_empty());
+
         if let Some(pt) = self.probe_started_at
             && !self.pub_probed
-            && self.lan_addr.is_some()
-            && self.pub_addr.is_some()
+            && !self.prefer_public
+            && has_pub_spec
             && now.saturating_duration_since(pt) >= LAN_HEAD_START
         {
-            self.pub_probed = true;
-            kick = true;
+            if self.pub_addrs.is_empty() {
+                self.resolve();
+            }
+            if !self.pub_addrs.is_empty() {
+                self.pub_probed = true;
+                send_pending_pub = self.pending_pub_init.take();
+            }
         }
-        // Only treat the link as stalled when we actually sent packets that went
-        // unanswered for STALL_REPROBE_AFTER (idle keep-alive sockets never trip this).
+
+        let since_last_attempt = self
+            .last_probe_attempt_at
+            .or(self.probe_started_at)
+            .map(|t| now.saturating_duration_since(t));
         let unanswered_for = self.first_unanswered_at.map(|t| now.saturating_duration_since(t));
-        if let Some(wait) = unanswered_for
-            && wait >= STALL_REPROBE_AFTER
-            && self.probe_started_at.is_none()
+
+        if self.probe_started_at.is_some()
+            && self.pub_dns_stale
+            && since_last_attempt.is_none_or(|d| d >= DNS_RETRY_AFTER)
         {
-            self.start_reprobe(now, false);
-            rebind = true;
-            kick = true;
+            self.start_reprobe(now, false, self.prefer_public);
+            rebind_and_handshake = true;
+        } else if let Some(wait) = unanswered_for
+            && wait >= STALL_REPROBE_AFTER
+            && since_last_attempt.is_none_or(|d| d >= STALL_REPROBE_AFTER)
+        {
+            self.start_reprobe(now, false, self.prefer_public);
+            rebind_and_handshake = true;
         }
+
         let st = if let Some(wait) = unanswered_for
             && wait >= STALL_REPORT_AFTER
         {
@@ -599,12 +827,8 @@ impl EndpointSelector {
         } else {
             LinkState::Connecting
         };
-        (kick, rebind, st)
+        HealthAction { send_pending_pub, rebind_and_handshake, state: st }
     }
-}
-
-fn resolve_udp(spec: &str) -> Option<SocketAddr> {
-    spec.trim().to_socket_addrs().ok()?.find(|a| a.is_ipv4()).or_else(|| spec.trim().to_socket_addrs().ok()?.next())
 }
 
 struct StreamBridge {
@@ -617,7 +841,7 @@ struct StreamBridge {
 #[allow(clippy::too_many_arguments)]
 fn run_engine(
     mut tunn: Tunn,
-    mut udp: UdpSocket,
+    mut udp: UdpTransport,
     local_ip: Ipv4Addr,
     prefix: u8,
     server_ip: Ipv4Addr,
@@ -625,8 +849,9 @@ fn run_engine(
     endpoint_public: Option<String>,
     conn_rx: mpsc::Receiver<NewConn>,
     state: Arc<AtomicU8>,
+    active_endpoint: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
-    reprobe_flag: Arc<AtomicBool>,
+    reprobe_mode: Arc<AtomicU8>,
 ) {
     let start = Instant::now();
     let mut device = WgIpDevice { rx_queue: VecDeque::new(), tx_queue: VecDeque::new() };
@@ -641,28 +866,41 @@ fn run_engine(
     let mut sockets = SocketSet::new(vec![]);
     let mut bridges: HashMap<SocketHandle, StreamBridge> = HashMap::new();
     let mut next_port: u16 = 40_000;
-    let mut endpoints = EndpointSelector::new(endpoint_lan, endpoint_public);
+    let mut endpoints = EndpointSelector::new(endpoint_lan, endpoint_public, start);
     let mut udp_buf = [0u8; 4096];
     let mut wg_out = [0u8; 4096];
     let mut last_timer = Instant::now();
+    let mut logged_state = LinkState::Connecting;
 
     if let TunnResult::WriteToNetwork(pkt) = tunn.format_handshake_initiation(&mut wg_out, false) {
-        endpoints.send_packet(&udp, pkt, Instant::now());
+        endpoints.send_packet(&udp, pkt, start, true);
     }
 
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         let smol_now = SmolInstant::from_millis(now.duration_since(start).as_millis() as i64);
 
-        if reprobe_flag.swap(false, Ordering::Relaxed) {
-            if let Ok(fresh) = UdpSocket::bind("0.0.0.0:0") {
-                if fresh.set_nonblocking(true).is_ok() {
-                    udp = fresh;
-                }
+        let rp = reprobe_mode.swap(REPROBE_NONE, Ordering::Relaxed);
+        if rp != REPROBE_NONE {
+            let prefer_public = rp == REPROBE_PREFER_PUBLIC;
+            if let Ok(fresh) = UdpTransport::bind() {
+                udp = fresh;
             }
-            endpoints.start_reprobe(now, true);
+            endpoints.start_reprobe(now, true, prefer_public);
+            if let Ok(mut guard) = active_endpoint.lock() {
+                *guard = None;
+            }
+            wg_log(&format!(
+                "wg: reprobe prefer_public={} v4={} v6={} lan={:?} pub={:?} dns_stale={}",
+                prefer_public,
+                udp.v4.is_some(),
+                udp.v6.is_some(),
+                endpoints.lan_addrs,
+                endpoints.pub_addrs,
+                endpoints.pub_dns_stale
+            ));
             if let TunnResult::WriteToNetwork(pkt) = tunn.format_handshake_initiation(&mut wg_out, true) {
-                endpoints.send_packet(&udp, pkt, now);
+                endpoints.send_packet(&udp, pkt, now, true);
             }
         }
 
@@ -681,16 +919,39 @@ fn run_engine(
             match udp.recv_from(&mut udp_buf) {
                 Ok((n, src)) => {
                     let mut res = tunn.decapsulate(Some(src.ip()), &udp_buf[..n], &mut wg_out);
+                    let mut first = true;
+                    let mut record_rx = |src: SocketAddr| {
+                        let prev = endpoints.active;
+                        let st = endpoints.on_valid_rx(src, now);
+                        state.store(st as u8, Ordering::Relaxed);
+                        if prev != Some((st, src)) {
+                            if let Ok(mut guard) = active_endpoint.lock() {
+                                *guard = Some(src.to_string());
+                            }
+                            logged_state = st;
+                            wg_log(&format!("wg: connected {:?} via {}", st, src));
+                        } else if logged_state != st {
+                            logged_state = st;
+                            wg_log(&format!("wg: connected {:?} via {}", st, src));
+                        }
+                    };
                     loop {
                         match res {
-                            TunnResult::Done | TunnResult::Err(_) => break,
+                            TunnResult::Done => {
+                                if first {
+                                    record_rx(src);
+                                }
+                                break;
+                            }
+                            TunnResult::Err(_) => break,
                             TunnResult::WriteToNetwork(pkt) => {
-                                state.store(endpoints.on_valid_rx(src, now) as u8, Ordering::Relaxed);
+                                first = false;
+                                record_rx(src);
                                 let _ = udp.send_to(pkt, src);
                                 res = tunn.decapsulate(Some(src.ip()), &[], &mut wg_out);
                             }
                             TunnResult::WriteToTunnelV4(ip_pkt, _) => {
-                                state.store(endpoints.on_valid_rx(src, now) as u8, Ordering::Relaxed);
+                                record_rx(src);
                                 device.rx_queue.push_back(ip_pkt.to_vec());
                                 break;
                             }
@@ -752,28 +1013,41 @@ fn run_engine(
         iface.poll(smol_now, &mut device, &mut sockets);
         while let Some(ip_pkt) = device.tx_queue.pop_front() {
             if let TunnResult::WriteToNetwork(pkt) = tunn.encapsulate(&ip_pkt, &mut wg_out) {
-                endpoints.send_packet(&udp, pkt, now);
+                endpoints.send_packet(&udp, pkt, now, true);
             }
         }
 
-        let (need_kick, need_rebind, st) = endpoints.check_health(now);
-        state.store(st as u8, Ordering::Relaxed);
-        if need_rebind {
-            if let Ok(fresh) = UdpSocket::bind("0.0.0.0:0") {
-                if fresh.set_nonblocking(true).is_ok() {
-                    udp = fresh;
-                }
-            }
+        let health = endpoints.check_health(now);
+        state.store(health.state as u8, Ordering::Relaxed);
+        if health.state != logged_state && health.state == LinkState::Stalled {
+            logged_state = health.state;
+            wg_log("wg: link stalled (25s unanswered)");
         }
-        if need_kick
-            && let TunnResult::WriteToNetwork(pkt) = tunn.format_handshake_initiation(&mut wg_out, need_rebind)
-        {
-            endpoints.send_packet(&udp, pkt, now);
+        if let Some(pkt) = health.send_pending_pub {
+            endpoints.send_to_pub(&udp, &pkt, now);
+        }
+        if health.rebind_and_handshake {
+            if let Ok(fresh) = UdpTransport::bind() {
+                udp = fresh;
+            }
+            wg_log(&format!(
+                "wg: stall/dns reprobe prefer_public={} v4={} v6={} lan={:?} pub={:?} dns_stale={}",
+                endpoints.prefer_public,
+                udp.v4.is_some(),
+                udp.v6.is_some(),
+                endpoints.lan_addrs,
+                endpoints.pub_addrs,
+                endpoints.pub_dns_stale
+            ));
+            if let TunnResult::WriteToNetwork(pkt) = tunn.format_handshake_initiation(&mut wg_out, true) {
+                endpoints.send_packet(&udp, pkt, now, true);
+            }
         }
         if now.duration_since(last_timer) >= Duration::from_millis(250) {
             last_timer = now;
             if let TunnResult::WriteToNetwork(pkt) = tunn.update_timers(&mut wg_out) {
-                endpoints.send_packet(&udp, pkt, now);
+                let expects_reply = pkt.first() == Some(&1);
+                endpoints.send_packet(&udp, pkt, now, expects_reply);
             }
         }
 
@@ -794,6 +1068,26 @@ fn run_engine(
 mod tests {
     use super::*;
 
+    fn test_selector(lan_addrs: Vec<SocketAddr>, pub_addrs: Vec<SocketAddr>, t0: Instant) -> EndpointSelector {
+        EndpointSelector {
+            lan_spec: (!lan_addrs.is_empty()).then(|| lan_addrs[0].to_string()),
+            pub_spec: (!pub_addrs.is_empty()).then(|| pub_addrs[0].to_string()),
+            lan_addrs,
+            pub_addrs,
+            pub_dns_stale: false,
+            active: None,
+            probe_started_at: Some(t0),
+            last_probe_attempt_at: Some(t0),
+            prefer_public: false,
+            pub_probed: false,
+            pending_pub_init: None,
+            last_rx_at: None,
+            last_tx_at: None,
+            first_unanswered_at: None,
+            logged_send_err: false,
+        }
+    }
+
     #[test]
     fn keypair_json_is_valid() {
         let j: serde_json::Value = serde_json::from_str(&generate_wg_keypair_json().unwrap()).unwrap();
@@ -805,35 +1099,116 @@ mod tests {
     fn idle_link_does_not_reprobe_and_real_stall_rebinds() {
         let t0 = Instant::now();
         let pub_addr: SocketAddr = "96.227.224.7:51820".parse().unwrap();
-        let mut sel = EndpointSelector {
-            lan_spec: None,
-            pub_spec: Some(pub_addr.to_string()),
-            lan_addr: None,
-            pub_addr: Some(pub_addr),
-            active: None,
-            probe_started_at: Some(t0),
-            pub_probed: false,
-            last_rx_at: None,
-            last_tx_at: None,
-            first_unanswered_at: None,
-        };
+        let mut sel = test_selector(vec![], vec![pub_addr], t0);
         assert_eq!(sel.on_valid_rx(pub_addr, t0), LinkState::ConnectedPublic);
 
         // Idle for 20s with no unanswered TX: stays connected, no reprobe.
-        let (kick, rebind, st) = sel.check_health(t0 + Duration::from_secs(20));
-        assert!(!kick);
-        assert!(!rebind);
-        assert_eq!(st, LinkState::ConnectedPublic);
+        let h1 = sel.check_health(t0 + Duration::from_secs(20));
+        assert!(h1.send_pending_pub.is_none());
+        assert!(!h1.rebind_and_handshake);
+        assert_eq!(h1.state, LinkState::ConnectedPublic);
 
-        // Simulated unanswered TX at t0 + 21s; after 12s it kicks + rebinds without dropping state yet.
+        // Simulated unanswered TX at t0 + 21s; after 12s it reprobes + rebinds without dropping state yet.
         sel.first_unanswered_at = Some(t0 + Duration::from_secs(21));
-        let (kick2, rebind2, st2) = sel.check_health(t0 + Duration::from_secs(34));
-        assert!(kick2);
-        assert!(rebind2);
-        assert_eq!(st2, LinkState::ConnectedPublic);
+        let h2 = sel.check_health(t0 + Duration::from_secs(34));
+        assert!(h2.rebind_and_handshake);
+        assert_eq!(h2.state, LinkState::ConnectedPublic);
 
         // After 25s unanswered it reports Stalled.
-        let (_, _, st3) = sel.check_health(t0 + Duration::from_secs(47));
-        assert_eq!(st3, LinkState::Stalled);
+        let h3 = sel.check_health(t0 + Duration::from_secs(47));
+        assert_eq!(h3.state, LinkState::Stalled);
+    }
+
+    #[test]
+    fn empty_keepalive_does_not_trip_stall_check() {
+        let t0 = Instant::now();
+        let pub_addr: SocketAddr = "96.227.224.7:51820".parse().unwrap();
+        let mut sel = test_selector(vec![], vec![pub_addr], t0);
+        let udp = UdpTransport::bind().unwrap();
+        assert_eq!(sel.on_valid_rx(pub_addr, t0), LinkState::ConnectedPublic);
+
+        // Persistent keepalive packet (type 4, empty payload): expects_reply = false.
+        let keepalive = [4u8; 32];
+        sel.send_packet(&udp, &keepalive, t0 + Duration::from_secs(25), false);
+        assert!(sel.first_unanswered_at.is_none());
+
+        let h = sel.check_health(t0 + Duration::from_secs(55));
+        assert!(!h.rebind_and_handshake);
+        assert_eq!(h.state, LinkState::ConnectedPublic);
+    }
+
+    #[test]
+    fn lan_head_start_sends_cached_init_and_stalled_probe_keeps_retrying() {
+        let t0 = Instant::now();
+        let lan_addr: SocketAddr = "192.168.50.10:51820".parse().unwrap();
+        let pub_addr: SocketAddr = "96.227.224.7:51820".parse().unwrap();
+        let mut sel = test_selector(vec![lan_addr], vec![pub_addr], t0);
+        let udp = UdpTransport::bind().unwrap();
+
+        // Handshake init (type 1) at t0 goes only to LAN and is cached for public head-start.
+        let init_pkt = vec![1u8; 148];
+        sel.send_packet(&udp, &init_pkt, t0, true);
+        assert!(!sel.pub_probed);
+        assert_eq!(sel.pending_pub_init.as_deref(), Some(init_pkt.as_slice()));
+
+        // At 150ms, check_health emits the cached init for public endpoint.
+        let h1 = sel.check_health(t0 + Duration::from_millis(160));
+        assert!(sel.pub_probed);
+        assert_eq!(h1.send_pending_pub.as_deref(), Some(init_pkt.as_slice()));
+        assert!(!h1.rebind_and_handshake);
+        assert_eq!(h1.state, LinkState::Connecting);
+
+        // If the probe never gets a reply, check_health still reprobes every STALL_REPROBE_AFTER.
+        let h2 = sel.check_health(t0 + Duration::from_secs(13));
+        assert!(h2.rebind_and_handshake);
+        assert_eq!(h2.state, LinkState::Connecting);
+
+        let h3 = sel.check_health(t0 + Duration::from_secs(26));
+        assert!(h3.rebind_and_handshake);
+        assert_eq!(h3.state, LinkState::Stalled);
+    }
+
+    #[test]
+    fn prefer_public_skips_lan_head_start_and_preserves_cached_pub_on_dns_failure() {
+        let t0 = Instant::now();
+        let lan_addr: SocketAddr = "192.168.50.10:51820".parse().unwrap();
+        let pub_addr: SocketAddr = "96.227.224.7:51820".parse().unwrap();
+        let mut sel = test_selector(vec![lan_addr], vec![pub_addr], t0);
+        sel.pub_spec = Some("nonexistent.invalid:51820".into());
+
+        // Transient DNS failure during reprobe preserves the previous pub_addrs and marks pub_dns_stale.
+        sel.start_reprobe(t0 + Duration::from_secs(1), true, true);
+        assert_eq!(sel.pub_addrs, vec![pub_addr]);
+        assert!(sel.pub_dns_stale);
+        assert!(sel.prefer_public);
+
+        let udp = UdpTransport::bind().unwrap();
+        let init_pkt = vec![1u8; 148];
+        sel.send_packet(&udp, &init_pkt, t0 + Duration::from_secs(1), true);
+        assert!(sel.pub_probed);
+        assert!(sel.pending_pub_init.is_none());
+
+        // DNS retry fires after DNS_RETRY_AFTER (3s) when pub_dns_stale is set.
+        let h_early = sel.check_health(t0 + Duration::from_secs(2));
+        assert!(!h_early.rebind_and_handshake);
+        let h_retry = sel.check_health(t0 + Duration::from_secs(4));
+        assert!(h_retry.rebind_and_handshake);
+    }
+
+    #[test]
+    fn ipv6_nat64_endpoint_classifies_as_public_and_transport_binds() {
+        let t0 = Instant::now();
+        let lan_addr: SocketAddr = "192.168.50.10:51820".parse().unwrap();
+        let nat64_addr: SocketAddr = "[2607:7700:0:11:0:2:60e3:e007]:51820".parse().unwrap();
+        let mut sel = test_selector(vec![lan_addr], vec![nat64_addr], t0);
+        assert_eq!(sel.on_valid_rx(nat64_addr, t0), LinkState::ConnectedPublic);
+        assert_eq!(sel.active, Some((LinkState::ConnectedPublic, nat64_addr)));
+
+        // IPv4-mapped IPv6 source matches cached IPv4 LAN address without losing raw src.
+        let mapped_lan: SocketAddr = "[::ffff:192.168.50.10]:51820".parse().unwrap();
+        assert_eq!(sel.on_valid_rx(mapped_lan, t0 + Duration::from_secs(1)), LinkState::ConnectedLan);
+
+        let transport = UdpTransport::bind().unwrap();
+        assert!(transport.v4.is_some() || transport.v6.is_some());
     }
 }

@@ -61,11 +61,15 @@ class MainActivity : ComponentActivity() {
     private val player get() = vm.player
     private val ui get() = vm.ui
     private var hasPermission by mutableStateOf(false)
+    private var permissionDeniedPermanently by mutableStateOf(false)
 
     private val requestPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result[Manifest.permission.READ_MEDIA_AUDIO] == true) {
             hasPermission = true
+            permissionDeniedPermanently = false
             app.library.rescan()
+        } else {
+            permissionDeniedPermanently = !shouldShowRequestPermissionRationale(Manifest.permission.READ_MEDIA_AUDIO)
         }
     }
 
@@ -82,7 +86,8 @@ class MainActivity : ComponentActivity() {
         hasPermission = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         app.library.start()
         val serverEnabled = app.server?.settings?.value?.enabled == true
-        if (!hasPermission && !serverEnabled) askPermissions()
+        val willShowWelcome = app.server != null && !app.settings.onboardingDone.value && !serverEnabled
+        if (!hasPermission && !serverEnabled && !willShowWelcome) askPermissions()
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
@@ -116,10 +121,17 @@ class MainActivity : ComponentActivity() {
                         onLocalOnly = {
                             vm.joinOffer = null
                             app.settings.markOnboardingDone()
+                            if (!hasPermission) askPermissions()
                         },
                     )
                 } else {
-                    LocalBeatUi(ui, hasPermission, onGrant = ::askPermissions)
+                    LocalBeatUi(
+                        ui,
+                        hasPermission,
+                        permissionDeniedPermanently = permissionDeniedPermanently,
+                        onGrant = ::askPermissions,
+                        onOpenSettings = ::openAppSettings,
+                    )
                     vm.connectOffer?.let { link ->
                         ConnectDialog(link, srvSettings, onUse = { useServer(link) }, onDismiss = { vm.connectOffer = null })
                     }
@@ -219,7 +231,9 @@ class MainActivity : ComponentActivity() {
                 ui.toast(if (missing == 0) "Imported “${playlist.name}”" else "Imported “${playlist.name}”: $missing songs aren't on this phone")
                 ui.clearStack()
                 ui.open(Screen.PlaylistPage(playlist.id))
-            }.onFailure { ui.toast("Couldn't read that playlist") }
+            }.onFailure { err ->
+                ui.toast(if (err is IOException && !err.message.isNullOrBlank()) err.message!! else "Couldn't read that playlist")
+            }
         }
     }
 
@@ -244,6 +258,22 @@ class MainActivity : ComponentActivity() {
     private fun askPermissions() = requestPermissions.launch(
         arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
     )
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val granted = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted && !hasPermission) {
+            hasPermission = true
+            permissionDeniedPermanently = false
+            app.library.rescan()
+        }
+    }
 
     override fun onStart() {
         super.onStart()

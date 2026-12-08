@@ -123,6 +123,7 @@ interface MusicServer {
     val settings: StateFlow<ServerSettings>
     val status: StateFlow<ServerStatus>
     val tunnelState: StateFlow<TunnelLinkState>
+    val tunnelEndpoint: StateFlow<String?>
     /** The server's catalogue as tracks; empty while off. Kept between launches. */
     val tracks: StateFlow<List<Track>>
     /**

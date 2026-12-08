@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class ThemeMode(val label: String) { SYSTEM("Follow system"), LIGHT("Light"), DARK("Dark") }
 
 /** Colours: LocalBeat's own "Prism" (shared with LocalBeat Studio), or Material You from the wallpaper. */
-enum class ColorStyle(val label: String) { PRISM("Prism (LocalBeat)"), WALLPAPER("Wallpaper colours (Material You)") }
+enum class ColorStyle(val label: String) { PRISM("Prism (LocalBeat)"), WALLPAPER("Wallpaper colors (Material You)") }
 
 enum class AppFont(val label: String) {
     FIGTREE("Figtree"), INTER("Inter"), NUNITO_SANS("Nunito Sans"), ATKINSON("Atkinson Hyperlegible")
