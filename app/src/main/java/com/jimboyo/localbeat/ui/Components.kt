@@ -200,6 +200,17 @@ fun ActionMenu(open: Boolean, actions: List<Action>, onDismiss: () -> Unit) {
     }
 }
 
+/** An artist name as shown: a missing or placeholder name ("[unknown]") reads "Unknown artist". */
+fun shownArtist(name: String): String {
+    val n = name.trim()
+    return if (n.isEmpty() || n.equals("[unknown]", ignoreCase = true) || n.equals("unknown", ignoreCase = true)) "Unknown artist" else name
+}
+
+/** "3 albums · 38 songs", or just "2 songs" for an artist with no albums. */
+fun artistCounts(artist: com.jimboyo.localbeat.library.Artist): String =
+    if (artist.albums.isEmpty()) plural(artist.tracks.size, "song")
+    else "${plural(artist.albums.size, "album")} · ${plural(artist.tracks.size, "song")}"
+
 /** Standard list padding (the bottom bar or Now Playing handles the gesture-bar inset). */
 fun listPadding(horizontal: Int = 0) = PaddingValues(start = horizontal.dp, end = horizontal.dp, top = 8.dp, bottom = 16.dp)
 
@@ -241,8 +252,8 @@ fun AlbumTile(
     album: Album, subtitle: String, actions: List<Action>, showMenuButton: Boolean = true,
     /** Up to this many title lines; the subtitle follows the title directly. */
     titleLines: Int = 1,
-    /** Mark music-server albums with a cloud; false marks only kept ones. */
-    showCloud: Boolean = true,
+    /** Also mark music-server albums with a cloud; by default only kept ones get a mark (the pin). */
+    showCloud: Boolean = false,
     onOpen: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -303,7 +314,7 @@ fun TrackRow(
  * it's all kept on the phone. Nothing for albums on the phone, or partly so.
  */
 @Composable
-fun KeepMark(tracks: List<Track>, modifier: Modifier = Modifier, showCloud: Boolean = true) {
+fun KeepMark(tracks: List<Track>, modifier: Modifier = Modifier, showCloud: Boolean = false) {
     if (tracks.isEmpty() || !tracks.all { it.onServer }) return
     val kept = LocalUi.current?.offline?.ready?.let { ready -> tracks.all { it.id in ready } } == true
     if (kept) Icon(Icons.Filled.PushPin, "Kept on this phone", modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)

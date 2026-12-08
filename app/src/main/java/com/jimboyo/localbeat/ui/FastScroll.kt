@@ -56,8 +56,23 @@ fun BoxScope.FastScroll(names: List<String>, scrollTo: suspend (Int) -> Unit) {
     val index = remember(names) {
         val first = LinkedHashMap<Char, Int>()
         names.forEachIndexed { i, n -> first.putIfAbsent(Search.indexLetter(n), i) }
-        first.toList()
+        first.map { (c, i) -> JumpEntry(c.toString(), c.toString(), i) }
     }
+    JumpStrip(index, scrollTo)
+}
+
+/** One stop on a jump strip: [short] on the strip ("60s"), [full] in the bubble ("1960s"), [index] of its first item. */
+class JumpEntry(val short: String, val full: String, val index: Int)
+
+/** Jump entries from each item's (short, full) label: one entry where each label first appears. */
+fun jumpEntries(labels: List<Pair<String, String>>): List<JumpEntry> {
+    val seen = HashSet<String>()
+    return labels.mapIndexedNotNull { i, (short, full) -> if (seen.add(full)) JumpEntry(short, full, i) else null }
+}
+
+/** The strip itself, for letters or any other stops (decades, years added). */
+@Composable
+fun BoxScope.JumpStrip(index: List<JumpEntry>, scrollTo: suspend (Int) -> Unit) {
     if (index.size < 2) return
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -71,7 +86,7 @@ fun BoxScope.FastScroll(names: List<String>, scrollTo: suspend (Int) -> Unit) {
         if (i != active) {
             active = i
             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-            scope.launch { scrollTo(index[i].second) }
+            scope.launch { scrollTo(index[i].index) }
         }
     }
 
@@ -108,24 +123,24 @@ fun BoxScope.FastScroll(names: List<String>, scrollTo: suspend (Int) -> Unit) {
         verticalArrangement = Arrangement.SpaceEvenly,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        index.forEachIndexed { i, (letter, _) ->
+        index.forEachIndexed { i, entry ->
             Text(
-                letter.toString(), fontSize = 11.sp, lineHeight = 11.sp,
+                entry.short, fontSize = if (entry.short.length > 1) 9.sp else 11.sp, maxLines = 1, softWrap = false, lineHeight = 11.sp,
                 fontWeight = if (i == active) FontWeight.Bold else null,
                 color = if (i == active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
     active?.let { i ->
-        val letter = index.getOrNull(i)?.first ?: return@let
-        // The letter, big, beside the finger.
+        val label = index.getOrNull(i)?.full ?: return@let
+        // The stop, big, beside the finger.
         Box(
             Modifier.align(Alignment.TopEnd)
                 .offset { IntOffset(-(FastScrollWidth + 16.dp).roundToPx(), (touchY - 36.dp.roundToPx()).coerceIn(0, (height - 72.dp.roundToPx()).coerceAtLeast(0))) }
                 .size(72.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(letter.toString(), fontSize = 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(label, fontSize = if (label.length > 2) 18.sp else 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
         }
     }
 }
