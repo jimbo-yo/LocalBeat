@@ -251,7 +251,7 @@ private fun SharedPlaylistPage(ui: Ui, lib: Library, playlist: Playlist) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 PlayButtons(
-                    onPlay = { ui.player.play(listId) }, onShuffle = { ui.player.play(listId, shuffled = true) },
+                    onPlay = ui.replacingQueue { ui.player.play(listId) }, onShuffle = ui.replacingQueue { ui.player.play(listId, shuffled = true) },
                     more = menu(
                         queueActions(ui, listId) { tracks },
                         listOfNotNull(server?.let { s ->
@@ -335,7 +335,7 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 PlayButtons(
-                    onPlay = { ui.player.play(listId) }, onShuffle = { ui.player.play(listId, shuffled = true) },
+                    onPlay = ui.replacingQueue { ui.player.play(listId) }, onShuffle = ui.replacingQueue { ui.player.play(listId, shuffled = true) },
                     more = menu(
                         queueActions(ui, listId) { tracks },
                         (if (playlist.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(playlist) })) + listOf(

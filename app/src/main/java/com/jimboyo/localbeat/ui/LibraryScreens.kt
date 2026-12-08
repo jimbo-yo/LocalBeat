@@ -517,11 +517,11 @@ private fun FilteredGroupPage(
                 }
             }
             PlayButtons(
-                onPlay = {
+                onPlay = ui.replacingQueue {
                     if (activeMediaId != null) ui.player.play(activeMediaId)
                     else ui.player.playTracks(filteredTracks, shuffled = false)
                 },
-                onShuffle = {
+                onShuffle = ui.replacingQueue {
                     if (activeMediaId != null) ui.player.play(activeMediaId, shuffled = true)
                     else ui.player.playTracks(filteredTracks, shuffled = true)
                 },
@@ -745,7 +745,7 @@ private fun AlbumHeaderSection(ui: Ui, lib: Library, album: Album, albumId: Stri
             }
         }
         PlayButtons(
-            onPlay = { ui.player.play(albumId) }, onShuffle = { ui.player.play(albumId, shuffled = true) },
+            onPlay = ui.replacingQueue { ui.player.play(albumId) }, onShuffle = ui.replacingQueue { ui.player.play(albumId, shuffled = true) },
             more = albumActions(ui, album), tracks = album.tracks,
             keepTarget = KeepTarget.Albums(listOf(album.id), album.tracks),
         )
@@ -799,7 +799,7 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
                 val tracks = artist.tracks
                 val albumIds = artist.albums.map { it.id }
                 PlayButtons(
-                    onPlay = { ui.player.play(allId) }, onShuffle = { ui.player.play(allId, shuffled = true) },
+                    onPlay = ui.replacingQueue { ui.player.play(allId) }, onShuffle = ui.replacingQueue { ui.player.play(allId, shuffled = true) },
                     more = menu(queueActions(ui, allId) { tracks }, keepAlbumsActions(ui, albumIds, tracks)), tracks = tracks,
                     keepTarget = KeepTarget.Albums(albumIds, tracks),
                     horizontalPadding = 6.dp,
