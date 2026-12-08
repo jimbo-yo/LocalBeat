@@ -2,6 +2,7 @@ package com.jimboyo.localbeat.ui
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +17,7 @@ import com.jimboyo.localbeat.playback.BrowseTree
 import com.jimboyo.localbeat.playback.PlaybackService
 
 /** One entry in the play queue. [key] stays unique even when a song is queued twice. */
-data class QueueEntry(val key: String, val trackId: String)
+data class QueueEntry(val key: String, val trackId: String, val title: String? = null)
 
 /** The UI's view of the playback service, as Compose state. */
 class PlayerConnection(private val context: Context) {
@@ -31,6 +32,12 @@ class PlayerConnection(private val context: Context) {
     var isPlaying by mutableStateOf(false)
         private set
     var shuffle by mutableStateOf(false)
+        private set
+    /**
+     * The queue was put in already mixed (Shuffle all, an album's Shuffle, Android Auto, voice…), as opposed
+     * to shuffle mode. Kept by the playback service, so it survives restarts.
+     */
+    var mixed by mutableStateOf(false)
         private set
     var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
         private set
@@ -50,7 +57,13 @@ class PlayerConnection(private val context: Context) {
     fun connect() {
         if (future != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val f = MediaController.Builder(context, token).buildAsync()
+        val f = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    mixed = extras.getBoolean(BrowseTree.EXTRA_MIXED)
+                }
+            })
+            .buildAsync()
         future = f
         f.addListener({
             if (future !== f) return@addListener
@@ -58,6 +71,7 @@ class PlayerConnection(private val context: Context) {
             c.addListener(listener)
             controller = c
             sync(c)
+            mixed = c.sessionExtras.getBoolean(BrowseTree.EXTRA_MIXED)
             pending?.let { pending = null; playItem(it) }
         }, MoreExecutors.directExecutor())
     }
@@ -93,7 +107,7 @@ class PlayerConnection(private val context: Context) {
         val q = List(p.mediaItemCount) { i ->
             val id = BrowseTree.trackIdOf(p.getMediaItemAt(i).mediaId).orEmpty()
             val n = seen.merge(id, 1, Int::plus)!!
-            QueueEntry("$id#$n", id)
+            QueueEntry("$id#$n", id, p.getMediaItemAt(i).mediaMetadata.title?.toString())
         }
         if (timelineChanged || q != queue) queue = q
     }
@@ -114,7 +128,7 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** The queue as it was, so [restore] can put it back (Undo after a page replaced it). */
-    class QueueSnapshot(val trackIds: List<String>, val index: Int, val positionMs: Long, val shuffle: Boolean, val playing: Boolean)
+    class QueueSnapshot(val trackIds: List<String>, val index: Int, val positionMs: Long, val shuffle: Boolean, val playing: Boolean, val mixed: Boolean = false)
 
     /** The current queue, or null when it's empty or holds something that isn't a song. */
     fun snapshot(): QueueSnapshot? {
@@ -122,7 +136,7 @@ class PlayerConnection(private val context: Context) {
         if (c.mediaItemCount == 0) return null
         val ids = List(c.mediaItemCount) { BrowseTree.trackIdOf(c.getMediaItemAt(it).mediaId) }
         if (ids.any { it == null }) return null
-        return QueueSnapshot(ids.filterNotNull(), c.currentMediaItemIndex, c.currentPosition, c.shuffleModeEnabled, c.playWhenReady)
+        return QueueSnapshot(ids.filterNotNull(), c.currentMediaItemIndex, c.currentPosition, c.shuffleModeEnabled, c.playWhenReady, mixed)
     }
 
     /** Puts back a [snapshot]: the same songs and song, from the same position, playing or paused as it was. */
@@ -130,7 +144,7 @@ class PlayerConnection(private val context: Context) {
         val c = controller ?: return
         c.shuffleModeEnabled = false
         // Plain "t:<id>" items: a single item is resolved as "play", and must stay just that song.
-        c.setMediaItems(s.trackIds.map { item(BrowseTree.TRACK + it) }, s.index, s.positionMs)
+        c.setMediaItems(s.trackIds.mapIndexed { i, id -> item(BrowseTree.TRACK + id, mixed = i == 0 && s.mixed) }, s.index, s.positionMs)
         c.shuffleModeEnabled = s.shuffle
         c.prepare()
         if (s.playing) c.play() else c.pause()
@@ -142,7 +156,7 @@ class PlayerConnection(private val context: Context) {
         if (tracks.isEmpty()) return
         c.shuffleModeEnabled = false
         val start = if (shuffled) 0 else startIndex.coerceIn(0, tracks.lastIndex)
-        c.setMediaItems((if (shuffled) tracks.shuffled() else tracks).map { item(BrowseTree.TRACK + it.id) }, start, 0L)
+        c.setMediaItems((if (shuffled) tracks.shuffled() else tracks).mapIndexed { i, t -> item(BrowseTree.TRACK + t.id, mixed = i == 0 && shuffled) }, start, 0L)
         c.prepare()
         c.play()
     }
@@ -179,6 +193,14 @@ class PlayerConnection(private val context: Context) {
 
     fun skipTo(index: Int) = controller?.let {
         if (index in 0 until it.mediaItemCount) { it.seekToDefaultPosition(index); it.play() }
+    }
+    /** Back to a song at a position (Undo after jumping in the queue); playing or paused as given. */
+    fun returnTo(index: Int, positionMs: Long, playing: Boolean) = controller?.let {
+        if (index in 0 until it.mediaItemCount) {
+            it.seekTo(index, positionMs)
+            positionRevision++
+            if (playing) it.play() else it.pause()
+        }
     }
     fun removeAt(index: Int) = controller?.let {
         if (index in 0 until it.mediaItemCount) it.removeMediaItem(index)
@@ -231,5 +253,10 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
-    private fun item(mediaId: String) = MediaItem.Builder().setMediaId(mediaId).build()
+    /** [mixed] on the first item of a list tells the service the list is already shuffled. */
+    private fun item(mediaId: String, mixed: Boolean = false) = MediaItem.Builder().setMediaId(mediaId).apply {
+        if (mixed) setRequestMetadata(
+            MediaItem.RequestMetadata.Builder().setExtras(Bundle().apply { putBoolean(BrowseTree.EXTRA_MIXED, true) }).build()
+        )
+    }.build()
 }

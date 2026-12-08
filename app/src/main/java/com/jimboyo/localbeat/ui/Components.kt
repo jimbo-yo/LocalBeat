@@ -389,5 +389,15 @@ fun duration(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+/** A long total for "… left": "12 min", "3 h 12 min", "16 days". */
+fun timeLeft(ms: Long): String {
+    val min = (ms + 59_999) / 60_000
+    return when {
+        min >= 48 * 60 -> "${"%,d".format(min / (24 * 60))} days"
+        min >= 60 -> if (min % 60 == 0L) "${min / 60} h" else "${min / 60} h ${min % 60} min"
+        else -> "$min min"
+    }
+}
+
 /** "1 album", "5,895 songs" (digits grouped the locale's way). */
 fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "${"%,d".format(n)} ${word}s"

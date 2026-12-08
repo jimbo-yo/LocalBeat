@@ -310,6 +310,15 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- queue persistence ----
 
+    /** The queue went in already shuffled; told to every controller as a session extra, kept with the saved queue. */
+    private var mixed = false
+
+    private fun setMixed(value: Boolean) {
+        mixed = value
+        session?.setSessionExtras(Bundle().apply { putBoolean(BrowseTree.EXTRA_MIXED, value) })
+    }
+
+
     private suspend fun restoreQueue() {
         val saved = kotlinx.coroutines.withContext(Dispatchers.IO) { app.queueStore.load() }
         if (saved == null || player.mediaItemCount > 0) {
@@ -325,6 +334,7 @@ class PlaybackService : MediaLibraryService() {
                 player.setMediaItems(items.mediaItems, items.startIndex, items.startPositionMs)
                 player.shuffleModeEnabled = saved.shuffle
                 player.repeatMode = saved.repeatMode
+                setMixed(saved.mixed)
                 player.prepare()
             }
             restored = true
@@ -350,7 +360,7 @@ class PlaybackService : MediaLibraryService() {
     private fun saveQueue(sync: Boolean = false) {
         if (!restored || !::player.isInitialized) return
         val ids = List(player.mediaItemCount) { BrowseTree.trackIdOf(player.getMediaItemAt(it).mediaId) ?: "" }
-        val snapshot = QueueStore.Saved(ids, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode)
+        val snapshot = QueueStore.Saved(ids, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode, mixed)
         if (sync) app.queueStore.save(snapshot)
         else scope.launch(Dispatchers.IO) { app.queueStore.save(snapshot) }
     }
@@ -446,8 +456,10 @@ class PlaybackService : MediaLibraryService() {
             val lib = app.library.awaitShown()
             if (mediaItems.size == 1) {
                 val q = tree.resolve(mediaItems[0], lib)
+                setMixed(q.mixed)
                 MediaSession.MediaItemsWithStartPosition(q.tracks.map { tree.queueItem(it, lib) }, q.startIndex, startPositionMs)
             } else {
+                setMixed(mediaItems.first().requestMetadata.extras?.getBoolean(BrowseTree.EXTRA_MIXED) == true)
                 val tracks = mediaItems.map { item -> BrowseTree.trackIdOf(item.mediaId)?.let(lib::track) }
                 val resolved = tracks.filterNotNull().map { tree.queueItem(it, lib) }
                 val start = if (resolved.isEmpty()) C.INDEX_UNSET
@@ -462,6 +474,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val saved = kotlinx.coroutines.withContext(Dispatchers.IO) { app.queueStore.load() }
                 ?: throw UnsupportedOperationException("Nothing to resume")
+            setMixed(saved.mixed)
             savedItems(saved, app.library.awaitLibrary()) ?: throw UnsupportedOperationException("Saved queue is gone")
         }
     }

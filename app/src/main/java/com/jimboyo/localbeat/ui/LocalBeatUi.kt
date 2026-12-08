@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -616,15 +617,32 @@ private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ui::back) { Icon(Icons.Default.KeyboardArrowUp, "Close Now Playing") }
                     Column(Modifier.weight(1f).padding(start = 4.dp, top = 8.dp)) {
-                        Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(track?.let { it.artist.ifBlank { it.filedUnder } }, track?.album?.ifBlank { null }, album?.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
+                        // One line each, so the controls below never move between songs; the full
+                        // title is on the back of the cover and in the queue.
+                        Text(track?.title ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val artist = track?.let { it.artist.ifBlank { it.filedUnder } }
+                        // A self-titled album would read "Ozomatli · Ozomatli": say so instead.
+                        val albumName = track?.album?.ifBlank { null }?.let { if (artist != null && it.equals(artist, ignoreCase = true)) "self-titled" else it }
+                        val year = album?.year?.takeIf { it > 0 }?.toString()
+                        Row {
+                            // The album is cut short first, then a very long artist name; the year always shows.
+                            val subtitle = MaterialTheme.typography.bodyLarge
+                            val dim = MaterialTheme.colorScheme.onSurfaceVariant
+                            Text(artist ?: "Pick an album or song", Modifier.widthIn(max = 200.dp), style = subtitle, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (albumName != null) Text(" · $albumName", Modifier.weight(1f, fill = false), style = subtitle, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (year != null) Text(" · $year", style = subtitle, color = dim, maxLines = 1)
+                        }
                     }
                     val eq by ui.app.equalizer.state.collectAsStateWithLifecycle()
-                    IconButton(onClick = { ui.open(Screen.Equalizer) }, Modifier.padding(top = 4.dp)) {
-                        Icon(Icons.Default.GraphicEq, "Equalizer", tint = if (eq.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(
+                        onClick = { ui.open(Screen.Equalizer) },
+                        Modifier.padding(top = 4.dp).semantics { stateDescription = if (eq.active) "On" else "Off" },
+                    ) {
+                        // On: tinted and marked with a dot, so the state isn't colour alone.
+                        Box {
+                            Icon(Icons.Default.GraphicEq, "Equalizer", tint = if (eq.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (eq.active) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(7.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape))
+                        }
                     }
                 }
                 Column(Modifier.padding(horizontal = 12.dp)) {
@@ -634,7 +652,11 @@ private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
                             Icons.Default.Shuffle,
                             "Shuffle",
                             p.shuffle,
-                            stateDesc = if (p.shuffle) "On" else "Off",
+                            stateDesc = when {
+                                p.shuffle -> "On"
+                                p.mixed -> "Off. The queue is already shuffled"
+                                else -> "Off"
+                            },
                             onClick = p::toggleShuffle,
                         )
                         IconButton(onClick = { p.previous() }, Modifier.size(60.dp), enabled = track != null) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(40.dp)) }
