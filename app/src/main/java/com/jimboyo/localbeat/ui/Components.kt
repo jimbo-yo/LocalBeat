@@ -25,6 +25,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,7 +130,7 @@ fun keepPlaylistActions(ui: Ui, playlistId: String, onServer: Boolean, tracks: L
  * remove again.
  */
 @Composable
-fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
+fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp, labelled: Boolean = false) {
     val ui = LocalUi.current ?: return
     val server = ui.app.server ?: return
     val list = target.tracks.filter { it.onServer }
@@ -156,28 +159,50 @@ fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
         is KeepTarget.PlaylistTarget -> server.unkeepPlaylist(target.playlistId)
     }
 
-    IconButton(
-        onClick = {
-            if (!isMarkedKept) applyKeep()
-            else {
-                applyUnkeep()
-                ui.showMessage("Removed from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
-                    applyKeep()
-                }
+    val onClick = {
+        if (!isMarkedKept) applyKeep()
+        else {
+            applyUnkeep()
+            ui.showMessage("Removed from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                applyKeep()
             }
-        },
-    ) {
+        }
+    }
+    val progress = if (list.isEmpty()) 1f else {
+        val current = if (list.any { it.id == off.downloading }) off.progress else 0f
+        (ready + current) / list.size
+    }
+    val mark = @Composable {
         when {
-            allReady -> Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
-            isMarkedKept -> {
-                val current = if (list.any { it.id == off.downloading }) off.progress else 0f
-                val progress = if (list.isEmpty()) 1f else (ready + current) / list.size
-                Box(contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(progress = { progress }, Modifier.size(iconSize), strokeWidth = 2.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant)
-                }
-            }
+            allReady -> Icon(Icons.Filled.PushPin, if (labelled) null else "Kept on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
+            isMarkedKept -> CircularProgressIndicator(progress = { progress }, Modifier.size(iconSize), strokeWidth = 2.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+            labelled -> Icon(Icons.Outlined.PushPin, null, Modifier.size(iconSize))
             else -> Icon(Icons.Outlined.Cloud, "On the music server: tap to keep on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    if (!labelled) {
+        IconButton(onClick = onClick) { mark() }
+        return
+    }
+    // On album and playlist pages: says what it does, next to Play and Shuffle.
+    val label = when {
+        allReady -> "Kept"
+        isMarkedKept -> "${(progress * 100).toInt()}%"
+        else -> "Keep"
+    }
+    val spoken = when {
+        allReady -> "Kept on this phone. Tap to remove from this phone"
+        isMarkedKept -> "Keeping on this phone, $label"
+        else -> "Keep on this phone"
+    }
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        mark()
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge.tabular(), color = if (allReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -240,7 +265,7 @@ fun PlayButtons(
         }
         FilledTonalButton(onClick = onShuffle) { Icon(Icons.Default.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
         Spacer(Modifier.weight(1f))
-        if (keepTarget != null) KeepButton(keepTarget, iconSize = 24.dp)
+        if (keepTarget != null) KeepButton(keepTarget, iconSize = 18.dp, labelled = true)
         if (more.isNotEmpty()) MoreButton(more)
     }
 }
@@ -387,6 +412,16 @@ fun AddToPlaylistDialog(playlists: List<Playlist>, count: Int, onDismiss: () -> 
 fun duration(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** A playlist's total length, easy to read at a glance: "45 min", "4 h 53 min", "116 h". */
+fun totalTime(ms: Long): String {
+    val min = (ms + 30_000) / 60_000
+    return when {
+        min < 60 -> "$min min"
+        min < 10 * 60 -> if (min % 60 == 0L) "${min / 60} h" else "${min / 60} h ${min % 60} min"
+        else -> "${"%,d".format((min + 30) / 60)} h"
+    }
 }
 
 /** A long total for "… left": "12 min", "3 h 12 min", "16 days". */
