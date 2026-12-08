@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,7 +95,9 @@ fun keepAlbumsActions(ui: Ui, albumIds: List<String>, tracks: List<Track>): List
         }.takeIf { unkept.isNotEmpty() },
         Action("Remove from phone") {
             server.unkeepAlbums(already)
-            ui.toast("Removed from phone")
+            ui.showMessage("Removed from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                server.keepAlbums(already)
+            }
         }.takeIf { already.isNotEmpty() },
     )
 }
@@ -111,7 +114,9 @@ fun keepPlaylistActions(ui: Ui, playlistId: String, onServer: Boolean, tracks: L
             ui.toast("Keeping playlist on this phone")
         } else Action("Remove from phone") {
             server.unkeepPlaylist(realId)
-            ui.toast("Removed from phone")
+            ui.showMessage("Removed from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                server.keepPlaylist(realId)
+            }
         }
     )
 }
@@ -134,7 +139,6 @@ fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
     }
     val ready = list.count { it.id in off.ready }
     val allReady = isMarkedKept && ready == list.size
-    var confirm by remember { mutableStateOf(false) }
 
     fun applyKeep() = when (target) {
         is KeepTarget.Albums -> {
@@ -155,9 +159,13 @@ fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
     IconButton(
         onClick = {
             if (!isMarkedKept) applyKeep()
-            else confirm = true
+            else {
+                applyUnkeep()
+                ui.showMessage("Removed from this phone", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                    applyKeep()
+                }
+            }
         },
-        modifier = Modifier.size(iconSize + 18.dp),
     ) {
         when {
             allReady -> Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
@@ -170,13 +178,6 @@ fun KeepButton(target: KeepTarget, iconSize: Dp = 18.dp) {
             }
             else -> Icon(Icons.Outlined.Cloud, "On the music server: tap to keep on this phone", Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-    if (confirm) ConfirmDialog(
-        "Remove from phone?", "The songs stay on the music server; they just won't play without it.", "Remove",
-        onDismiss = { confirm = false },
-    ) {
-        applyUnkeep()
-        ui.toast("Removed from phone")
     }
 }
 
@@ -214,12 +215,13 @@ fun PlayButtons(
     more: List<Action> = emptyList(),
     tracks: List<Track> = emptyList(),
     keepTarget: KeepTarget? = null,
+    horizontalPadding: Dp = 16.dp,
 ) {
     val player = LocalPlayer.current
     val current = player?.currentTrackId
     val here = player != null && current != null && tracks.any { it.id == current }
     val pause = here && player?.isPlaying == true
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         PrismPill(onClick = { if (here) player?.togglePlay() else onPlay() }) {
             Icon(if (pause) Icons.Default.Pause else Icons.Default.PlayArrow, null)
             Spacer(Modifier.width(6.dp))
@@ -232,18 +234,32 @@ fun PlayButtons(
     }
 }
 
-/** A big cover tile for album grids. Long-press for the action menu. */
+/** A big cover tile for album grids. Long-press or tap the menu icon for actions. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AlbumTile(album: Album, subtitle: String, actions: List<Action>, onOpen: () -> Unit) {
+fun AlbumTile(album: Album, subtitle: String, actions: List<Action>, showMenuButton: Boolean = true, onOpen: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Column(Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(6.dp)) {
-            AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f), maxPx = 600)
-            Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                KeepMark(album.tracks, Modifier.padding(end = 4.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            AlbumArt(album, Modifier.fillMaxWidth().aspectRatio(1f), maxPx = 600, cornerRadius = 8.dp)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(album.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        KeepMark(album.tracks, Modifier.padding(end = 4.dp))
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (showMenuButton && actions.isNotEmpty()) {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More options for ${album.title}",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
         ActionMenu(menu, actions) { menu = false }
@@ -254,12 +270,13 @@ fun AlbumTile(album: Album, subtitle: String, actions: List<Action>, onOpen: () 
 fun TrackRow(
     t: Track, playing: Boolean, subtitle: String?, actions: List<Action>,
     modifier: Modifier = Modifier,
+    startPadding: Dp = 16.dp,
     leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-    Row(modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = startPadding, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         leading()
         Column(Modifier.weight(1f).padding(start = 16.dp, top = 6.dp, bottom = 6.dp)) {
             Text(t.title, color = color, style = MaterialTheme.typography.bodyLarge, fontWeight = if (playing) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -268,7 +285,7 @@ fun TrackRow(
         if (t.onServer && LocalUi.current?.offline?.ready?.contains(t.id) == true) {
             Icon(Icons.Filled.PushPin, "Kept on this phone", Modifier.padding(start = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
         }
-        Text(duration(t.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        Text(duration(t.durationMs), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
         MoreButton(actions)
         trailing()
     }
@@ -289,7 +306,7 @@ fun KeepMark(tracks: List<Track>, modifier: Modifier = Modifier) {
 @Composable
 fun TrackNumber(t: Track) {
     if (isCurrent(t.id)) Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) { PlayingBars(size = 18.dp) }
-    else Text(if (t.trackNumber > 0) "${t.trackNumber}" else "", Modifier.width(28.dp), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else Text(if (t.trackNumber > 0) "${t.trackNumber}" else "", Modifier.width(28.dp), style = MaterialTheme.typography.bodyMedium.tabular(), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

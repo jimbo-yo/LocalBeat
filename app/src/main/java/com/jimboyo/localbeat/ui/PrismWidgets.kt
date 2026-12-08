@@ -3,6 +3,7 @@ package com.jimboyo.localbeat.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,8 +68,7 @@ fun PlayPauseButton(playing: Boolean, onClick: () -> Unit, size: Dp, iconSize: D
     }
     Box(
         Modifier.size(size).alpha(if (enabled) 1f else 0.4f).clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Prism.cyan, Prism.blue, Prism.violet, Prism.magenta, Prism.amber)))
-            .background(Color.Black.copy(alpha = 0.12f))
+            .background(Prism.circleButtonGradient)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, "Play/pause", Modifier.size(iconSize), tint = Color.White) }
@@ -76,17 +76,26 @@ fun PlayPauseButton(playing: Boolean, onClick: () -> Unit, size: Dp, iconSize: D
 
 /** A pill button filled with the prism (the screen's main action), else Material's primary. */
 @Composable
-fun PrismPill(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+fun PrismPill(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
     if (!LocalPrism.current) {
-        androidx.compose.material3.Button(onClick = onClick, content = content)
+        androidx.compose.material3.Button(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
         return
     }
-    Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Prism.gradient).background(Color.Black.copy(alpha = 0.14f))
-            .clickable(role = Role.Button, onClick = onClick).padding(PaddingValues(start = 16.dp, end = 22.dp)),
-        verticalAlignment = Alignment.CenterVertically,
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Transparent,
+        contentColor = Color.White,
     ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { content() }
+        Row(
+            Modifier.height(40.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(20.dp)).background(Prism.buttonGradient)
+                .padding(PaddingValues(start = 16.dp, end = 22.dp)),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
@@ -101,8 +110,10 @@ fun PrismProgress(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3
         val w = size.width * fraction.coerceIn(0f, 1f)
         if (w > 0f) {
             if (prism) {
-                val end = prismAt(fraction)
-                drawRect(Brush.horizontalGradient(listOf(Prism.cyan, Prism.blue, end).take(if (fraction < 0.3f) 2 else 3), endX = w), size = Size(w, size.height))
+                drawRect(
+                    Brush.horizontalGradient(listOf(Prism.cyan, Prism.blue, Prism.violet, Prism.magenta, Prism.amber), endX = size.width),
+                    size = Size(w, size.height),
+                )
             } else drawRect(primary, size = Size(w, size.height))
         }
     }
@@ -123,7 +134,7 @@ fun PrismSeekSlider(value: Float, onValueChange: (Float) -> Unit, onValueChangeF
         onValueChangeFinished = onValueChangeFinished,
         interactionSource = interaction,
         thumb = {
-            SliderDefaults.Thumb(interactionSource = interaction, colors = SliderDefaults.colors(thumbColor = Color.White), thumbSize = androidx.compose.ui.unit.DpSize(6.dp, 22.dp))
+            SliderDefaults.Thumb(interactionSource = interaction, colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.onSurface), thumbSize = androidx.compose.ui.unit.DpSize(6.dp, 22.dp))
         },
         track = { state: SliderState ->
             val track = MaterialTheme.colorScheme.outlineVariant

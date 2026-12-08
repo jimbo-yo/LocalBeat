@@ -22,9 +22,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,7 @@ private fun serverPlaylists(ui: Ui): List<Playlist> {
 private class Editor(
     val rename: (String) -> Unit,
     val removeAt: (Int) -> Unit,
+    val restoreAt: (Int, String) -> Unit,
     val move: (Int, Int) -> Unit,
     val delete: () -> Unit,
 )
@@ -64,13 +67,23 @@ private class Editor(
 private fun editorFor(ui: Ui, p: Playlist): Editor? {
     if (!p.onServer) {
         val store = ui.app.playlists
-        return Editor({ store.rename(p.id, it) }, { store.removeAt(p.id, it) }, { a, b -> store.move(p.id, a, b) }, { store.delete(p.id) })
+        return Editor(
+            rename = { store.rename(p.id, it) },
+            removeAt = { store.removeAt(p.id, it) },
+            restoreAt = { idx, rel -> store.insertAt(p.id, idx, rel) },
+            move = { a, b -> store.move(p.id, a, b) },
+            delete = { store.delete(p.id) },
+        )
     }
     val server = ui.app.server ?: return null
     if (p.readOnly) return null
     return Editor(
         rename = { server.renamePlaylist(p.id, it) },
         removeAt = { server.removeFromPlaylist(p.id, listOf(it)) },
+        restoreAt = { idx, rel ->
+            val now = server.playlists.value.firstOrNull { it.id == p.id }?.entries ?: p.entries
+            server.setPlaylistSongs(p.id, now.toMutableList().apply { add(idx.coerceIn(0, size), rel) })
+        },
         // The list as it is now (a drag handler may hold an older copy of the playlist).
         move = { from, to ->
             val now = server.playlists.value.firstOrNull { it.id == p.id }?.entries ?: p.entries
@@ -80,15 +93,25 @@ private fun editorFor(ui: Ui, p: Playlist): Editor? {
     )
 }
 
-/** Tells the user about playlist changes the server didn't keep. Shown once each. */
+/** Tells the user about playlist changes the server didn't keep, until dismissed. */
 @Composable
 fun PlaylistNotices(ui: Ui) {
     val server = ui.app.server ?: return
     val notice by server.playlistNotice.collectAsStateWithLifecycle()
-    LaunchedEffect(notice) {
-        notice?.let {
-            ui.toast(it)
-            server.clearPlaylistNotice()
+    val message = notice ?: return
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = server::clearPlaylistNotice) { Text("Dismiss") }
         }
     }
 }
@@ -115,7 +138,7 @@ private fun PlaylistRow(ui: Ui, lib: Library, p: Playlist) {
 @Composable
 private fun SectionTitle(text: String) = Text(
     text, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
-    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+    style = MaterialTheme.typography.titleMedium,
 )
 
 @Composable
@@ -217,7 +240,12 @@ private fun SharedPlaylistPage(ui: Ui, lib: Library, playlist: Playlist) {
                     if (missing > 0) "$missing not available now" else null,
                     if (playlist.owner.isNotEmpty()) "from ${playlist.owner}" else null,
                 )
-                Text(notes.joinToString(" · "), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    notes.joinToString(" · "),
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (playlist.comment.isNotBlank()) Text(
                     playlist.comment, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -237,7 +265,7 @@ private fun SharedPlaylistPage(ui: Ui, lib: Library, playlist: Playlist) {
                     keepTarget = if (playlist.onServer) KeepTarget.PlaylistTarget(playlist.id, tracks) else null,
                 )
                 if (tracks.isEmpty()) Text(
-                    if (playlist.entries.isEmpty()) "Empty." else "None of its songs can play now: connect to the music server, or keep them on the phone.",
+                    if (playlist.entries.isEmpty()) "Empty." else "None of its songs can play now: connect to the music server, or keep them on this phone.",
                     Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -298,7 +326,9 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                 Text(
                     "${plural(tracks.size, "song")} · ${duration(tracks.sumOf { it.durationMs })}" +
                         if (missing > 0) " · $missing ${if (playlist.onServer) "not available now" else "not on this phone"}" else "",
-                    Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (playlist.comment.isNotBlank()) Text(
                     playlist.comment, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -331,15 +361,20 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                 Icon(Icons.Default.DragHandle, "Drag to reorder", reorder.handleModifier(entry.key).padding(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val rowModifier = reorder.rowModifier(entry.key).then(if (reorder.draggingKey == null) Modifier.animateItem() else Modifier)
-            val remove = Action("Remove from playlist") { editor.removeAt(i) }
+            val remove = Action("Remove from playlist") {
+                editor.removeAt(i)
+                ui.showMessage("Removed from playlist", actionLabel = "Undo", duration = SnackbarDuration.Long) {
+                    editor.restoreAt(i, entry.rel)
+                }
+            }
             if (t == null) {
-                Row(rowModifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Row(rowModifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    handle()
+                    Column(Modifier.weight(1f).padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
                         Text(missingName(ui, playlist, entry.rel), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (playlist.onServer) "Not available now" else "Not on this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     MoreButton(listOf(remove))
-                    handle()
                 }
             } else {
                 TrackRow(
@@ -347,8 +382,13 @@ fun PlaylistPage(ui: Ui, lib: Library, id: String) {
                     subtitle = t.artist.ifBlank { t.filedUnder },
                     actions = trackActions(ui, lib, t, extra = listOf(remove)),
                     modifier = rowModifier,
-                    leading = { Thumb(lib, t) },
-                    trailing = handle,
+                    startPadding = 4.dp,
+                    leading = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            handle()
+                            Thumb(lib, t)
+                        }
+                    },
                 ) { ui.player.play(BrowseTree.inList(listId, positions[i], t.id)) }
             }
         }

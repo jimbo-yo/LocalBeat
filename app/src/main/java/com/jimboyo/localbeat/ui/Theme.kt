@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -37,6 +38,8 @@ fun fontFamily(font: AppFont): FontFamily {
         }
     )
 }
+
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 private fun typography(family: FontFamily): Typography {
     val d = Typography()
@@ -79,12 +82,22 @@ object Prism {
     /** The gradient, left to right. */
     val gradient = Brush.horizontalGradient(listOf(cyan, blue, violet, magenta, amber))
 
+    /** Deeper stops for solid-filled buttons so white text/icons clear WCAG AA across the full width. */
+    val buttonGradient = Brush.horizontalGradient(
+        listOf(Color(0xFF007B9E), Color(0xFF2F5CD6), Color(0xFF6B3FD6), Color(0xFFC42B78), Color(0xFFA65A00))
+    )
+
+    /** Tighter 3-stop spectrum for circular play/pause buttons so small circles stay crisp. */
+    val circleButtonGradient = Brush.linearGradient(
+        listOf(Color(0xFF2F5CD6), Color(0xFF6B3FD6), Color(0xFFC42B78))
+    )
+
     val dark = darkColorScheme(
-        primary = accent, onPrimary = Color.White,
+        primary = accent, onPrimary = Color(0xFF0E0D1F),
         primaryContainer = Color(0xFF2E2A66), onPrimaryContainer = Color(0xFFDAD5FF),
-        secondary = blue, onSecondary = Color.White,
+        secondary = blue, onSecondary = Color(0xFF0E0D1F),
         secondaryContainer = Color(0xFF232C4D), onSecondaryContainer = Color(0xFFD6E2FF),
-        tertiary = magenta, onTertiary = Color.White,
+        tertiary = magenta, onTertiary = Color(0xFF0E0D1F),
         tertiaryContainer = Color(0xFF4A1D35), onTertiaryContainer = Color(0xFFFFD8E8),
         background = Color(0xFF10121C), onBackground = Color(0xFFECEEF7),
         surface = Color(0xFF10121C), onSurface = Color(0xFFECEEF7),
@@ -97,7 +110,7 @@ object Prism {
         surfaceTint = accent, inverseSurface = Color(0xFFECEEF7), inverseOnSurface = Color(0xFF141625),
         inversePrimary = Color(0xFF5B4BFF),
         outline = Color(0xFF646A85), outlineVariant = Color(0xFF2A2F45),
-        error = Color(0xFFFF6B6B), onError = Color.White,
+        error = Color(0xFFFF6B6B), onError = Color(0xFF2B080A),
         errorContainer = Color(0xFF4D1F24), onErrorContainer = Color(0xFFFFDAD6),
         scrim = Color.Black,
     )
@@ -107,7 +120,7 @@ object Prism {
         primaryContainer = Color(0xFFE6E2FF), onPrimaryContainer = Color(0xFF1C1260),
         secondary = Color(0xFF3D6FE8), onSecondary = Color.White,
         secondaryContainer = Color(0xFFDDE6FF), onSecondaryContainer = Color(0xFF0F2350),
-        tertiary = Color(0xFFD9408A), onTertiary = Color.White,
+        tertiary = Color(0xFFC42B78), onTertiary = Color.White,
         tertiaryContainer = Color(0xFFFFDCEA), onTertiaryContainer = Color(0xFF4A0F2C),
         background = Color(0xFFF8F8FC), onBackground = Color(0xFF141625),
         surface = Color(0xFFF8F8FC), onSurface = Color(0xFF141625),

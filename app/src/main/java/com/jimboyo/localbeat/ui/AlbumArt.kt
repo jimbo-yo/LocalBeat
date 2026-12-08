@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jimboyo.localbeat.LocalBeatApp
 import com.jimboyo.localbeat.library.Album
@@ -47,7 +48,7 @@ internal object ArtMemory : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
 
 /** An album cover, or a placeholder for albums without one (the older rips). */
 @Composable
-fun AlbumArt(album: Album?, modifier: Modifier = Modifier, maxPx: Int = 512) {
+fun AlbumArt(album: Album?, modifier: Modifier = Modifier, maxPx: Int = 512, cornerRadius: Dp = 6.dp) {
     val context = LocalContext.current
     val key = album?.let { "${it.id}/$maxPx" }
     // Remembered per key so changing albums never flashes the previous cover for one frame.
@@ -64,7 +65,7 @@ fun AlbumArt(album: Album?, modifier: Modifier = Modifier, maxPx: Int = 512) {
                 ?.asImageBitmap()?.also { ArtMemory.put(key, it) }
         }
     }
-    val shaped = modifier.clip(RoundedCornerShape(6.dp))
+    val shaped = modifier.clip(RoundedCornerShape(cornerRadius))
     val b = bitmap
     if (b != null) {
         Image(b, contentDescription = null, modifier = shaped, contentScale = ContentScale.Crop)

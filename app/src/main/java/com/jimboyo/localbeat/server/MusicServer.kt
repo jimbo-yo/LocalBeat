@@ -103,6 +103,8 @@ data class OfflineState(
     val waiting: String? = null,
     /** Space the kept songs take. */
     val bytes: Long = 0,
+    /** On-disk size in bytes of each downloaded track ID in [ready]. */
+    val trackBytes: Map<String, Long> = emptyMap(),
 ) {
     val queued: Int get() = pinned.count { it !in ready }
 }
@@ -121,6 +123,7 @@ interface MusicServer {
     val settings: StateFlow<ServerSettings>
     val status: StateFlow<ServerStatus>
     val tunnelState: StateFlow<TunnelLinkState>
+    val tunnelEndpoint: StateFlow<String?>
     /** The server's catalogue as tracks; empty while off. Kept between launches. */
     val tracks: StateFlow<List<Track>>
     /**

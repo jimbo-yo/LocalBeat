@@ -61,6 +61,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     override val status: StateFlow<ServerStatus> = _status.asStateFlow()
     private val _tunnelState = MutableStateFlow(TunnelLinkState.Off)
     override val tunnelState: StateFlow<TunnelLinkState> = _tunnelState.asStateFlow()
+    private val _tunnelEndpoint = MutableStateFlow<String?>(null)
+    override val tunnelEndpoint: StateFlow<String?> = _tunnelEndpoint.asStateFlow()
     @Volatile private var tunnelBridge: EmbeddedTunnelBridge? = null
     private val _tracks = MutableStateFlow<List<Track>>(emptyList())
     override val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
@@ -88,8 +90,13 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
 
     // ---- the connection: connected or not, with a steadiness rule ----
     private val gate = ConnectionGate(STEADY_MS)
+    private val networkLock = Any()
+    @Volatile private var activeNetwork: android.net.Network? = null
     /** The default network is Wi-Fi (or wired) as last seen; see the network callback. */
     @Volatile private var onWifi = true
+    @Volatile private var lastValidated = false
+    @Volatile private var lastWifiLostAt = 0L
+    private var handoffKickJob: Job? = null
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
     /** The last successful connection's details, shown again on reconnecting. */
@@ -135,6 +142,14 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         )
         countBytes()
 
+        val initNet = connectivity.activeNetwork
+        val initCaps = runCatching { initNet?.let(connectivity::getNetworkCapabilities) }.getOrNull()
+        if (initNet != null && initCaps != null) {
+            activeNetwork = initNet
+            onWifi = isWifi(initCaps)
+            lastValidated = initCaps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
         val s = _settings.value
         KeptSyncWorker.schedule(app, s.enabled && s.address.isNotBlank())
         if (s.enabled && s.address.isNotBlank()) {
@@ -156,36 +171,127 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         // Downloads waiting for Wi-Fi (or for the server) carry on when the network changes.
         connectivity.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) {
-                tunnelBridge?.reprobe()
+                var shouldReprobe = false
+                var preferPublic = false
+                var immediateBlocked = false
+                synchronized(networkLock) {
+                    if (network == activeNetwork) return
+                    val caps = runCatching { connectivity.getNetworkCapabilities(network) }.getOrNull()
+                    val wifi = caps?.let(::isWifi) ?: false
+                    val validated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ?: false
+                    val now = SystemClock.elapsedRealtime()
+                    val wasOnWifi = onWifi || (lastWifiLostAt > 0L && now - lastWifiLostAt <= WIFI_HANDOFF_WINDOW_MS)
+                    activeNetwork = network
+                    onWifi = wifi
+                    lastValidated = validated
+                    shouldReprobe = true
+                    preferPublic = !wifi
+                    if ((wifi && !wasOnWifi) || (!wifi && wasOnWifi && _settings.value.useMobileData)) {
+                        gate.newNetwork(now)
+                    }
+                    immediateBlocked = !wifi && !_settings.value.useMobileData
+                }
+                if (shouldReprobe) tunnelBridge?.reprobe(preferPublic = preferPublic)
                 refreshTunnelState()
-                kick.trySend(Unit)
+                scheduleHandoffKicks(immediateIfBlocked = immediateBlocked)
                 resumeDownloads()
             }
+
             override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
-                // Just joined Wi-Fi (airplane mode off, arriving home): reconnect on the first
-                // answer, not after the steadiness wait (that's for mobile-data dropouts).
-                // Through WireGuard the caps list the network underneath too.
-                val wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
-                if (wifi != onWifi) {
-                    tunnelBridge?.reprobe()
+                var shouldReprobe = false
+                var preferPublic = false
+                var shouldSchedule = false
+                var immediateBlocked = false
+                synchronized(networkLock) {
+                    if (activeNetwork != null && network != activeNetwork) return
+                    val wifi = isWifi(caps)
+                    val validated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    val becameValidated = validated && !lastValidated
+                    if (activeNetwork != null && wifi == onWifi && !becameValidated) return
+                    val prevNull = activeNetwork == null
+                    val now = SystemClock.elapsedRealtime()
+                    val wasOnWifi = onWifi || (lastWifiLostAt > 0L && now - lastWifiLostAt <= WIFI_HANDOFF_WINDOW_MS)
+                    activeNetwork = network
+                    onWifi = wifi
+                    lastValidated = validated
+                    preferPublic = !wifi
+                    if (prevNull || wifi != wasOnWifi) {
+                        shouldReprobe = true
+                        shouldSchedule = true
+                        if ((wifi && !wasOnWifi) || (!wifi && wasOnWifi && _settings.value.useMobileData)) {
+                            gate.newNetwork(now)
+                        }
+                        immediateBlocked = !wifi && !_settings.value.useMobileData
+                    } else if (becameValidated) {
+                        val ts = tunnelBridge?.state()
+                        shouldReprobe = ts == TunnelLinkState.Connecting || ts == TunnelLinkState.Stalled
+                        shouldSchedule = true
+                    }
                 }
-                if (wifi && !onWifi) {
-                    gate.newNetwork(SystemClock.elapsedRealtime())
-                    // The tunnel may need a moment: ask now and again shortly.
-                    scope.launch { delay(5_000); kick.trySend(Unit) }
-                }
-                onWifi = wifi
+                if (shouldReprobe) tunnelBridge?.reprobe(preferPublic = preferPublic)
                 refreshTunnelState()
-                kick.trySend(Unit)
+                if (shouldSchedule) scheduleHandoffKicks(immediateIfBlocked = immediateBlocked)
                 resumeDownloads()
             }
+
+            override fun onLinkPropertiesChanged(network: android.net.Network, linkProperties: android.net.LinkProperties) {
+                var shouldReprobe = false
+                var preferPublic = false
+                synchronized(networkLock) {
+                    if (network != activeNetwork) return
+                    val ts = tunnelBridge?.state()
+                    if (ts == TunnelLinkState.Connecting || ts == TunnelLinkState.Stalled) {
+                        shouldReprobe = true
+                        preferPublic = !onWifi
+                    }
+                }
+                if (shouldReprobe) {
+                    tunnelBridge?.reprobe(preferPublic = preferPublic)
+                    refreshTunnelState()
+                    scheduleHandoffKicks(immediateIfBlocked = false)
+                } else {
+                    refreshTunnelState()
+                }
+            }
+
             override fun onLost(network: android.net.Network) {
-                onWifi = false
+                synchronized(networkLock) {
+                    if (activeNetwork != null && network != activeNetwork) return
+                    if (onWifi) lastWifiLostAt = SystemClock.elapsedRealtime()
+                    activeNetwork = null
+                    onWifi = false
+                    lastValidated = false
+                    handoffKickJob?.cancel()
+                }
                 refreshTunnelState()
                 kick.trySend(Unit)
             }
         })
+    }
+
+    private fun isWifi(caps: android.net.NetworkCapabilities): Boolean =
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+
+    private fun scheduleHandoffKicks(immediateIfBlocked: Boolean) {
+        synchronized(networkLock) {
+            handoffKickJob?.cancel()
+            if (immediateIfBlocked || meteredBlock() != null) {
+                kick.trySend(Unit)
+                return
+            }
+            handoffKickJob = scope.launch {
+                delay(400)
+                refreshTunnelState()
+                kick.trySend(Unit)
+                delay(2_100)
+                refreshTunnelState()
+                if (!_connected.value) kick.trySend(Unit)
+                delay(4_500)
+                refreshTunnelState()
+                if (!_connected.value) kick.trySend(Unit)
+            }
+        }
     }
 
     private fun resumeDownloads() {
@@ -547,6 +653,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                     else -> e.message ?: "Can't connect"
                 }
             )
+        } finally {
+            refreshTunnelState()
         }
     }
 
@@ -555,10 +663,13 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         tunnelBridge?.close()
         tunnelBridge = null
         _tunnelState.value = TunnelLinkState.Off
+        _tunnelEndpoint.value = null
     }
 
     private fun refreshTunnelState() {
-        _tunnelState.value = tunnelBridge?.state() ?: TunnelLinkState.Off
+        val b = tunnelBridge
+        _tunnelState.value = b?.state() ?: TunnelLinkState.Off
+        _tunnelEndpoint.value = b?.activeEndpoint()
     }
 
     private fun urlPort(address: String): Int {
@@ -756,7 +867,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             }
         }
         if (revsChanged) saveRevisions()
-        val bytes = ready.sumOf { File(offlineDir, it).length() }
+        val trackBytes = ready.associateWith { File(offlineDir, it).length() }
+        val bytes = trackBytes.values.sum()
         _offline.update {
             it.copy(
                 pinned = target,
@@ -764,6 +876,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                 keptAlbums = effective.albums,
                 keptPlaylists = effective.playlists,
                 bytes = bytes,
+                trackBytes = trackBytes,
             )
         }
         if (api == null) _tracks.value = pinnedOnly()
@@ -905,7 +1018,10 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         return _offline.value.waiting == null
     }
 
-    private fun countBytes() = _offline.update { s -> s.copy(bytes = s.ready.sumOf { File(offlineDir, it).length() }) }
+    private fun countBytes() = _offline.update { s ->
+        val tb = s.ready.associateWith { File(offlineDir, it).length() }
+        s.copy(bytes = tb.values.sum(), trackBytes = tb)
+    }
 
     @Synchronized
     private fun startDownloads() {
@@ -1035,8 +1151,17 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     override fun checkNow() {
         scope.launch {
             val a = api ?: return@launch
-            val ok = probe(a)
+            var ok = probe(a)
             if (api !== a) return@launch
+            if (!ok && tunnelBridge != null && meteredBlock() == null) {
+                tunnelBridge?.reprobe(preferPublic = !onWifi)
+                delay(600)
+                refreshTunnelState()
+                if (api !== a) return@launch
+                ok = probe(a)
+                if (api !== a) return@launch
+            }
+            refreshTunnelState()
             if (ok) {
                 gate.connectNow()
                 if (!fetched) fetch() else setConnected(true)
@@ -1075,9 +1200,11 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             val a = api ?: return
             if (_status.value !is ServerStatus.Connecting) {
                 val ok = probe(a)
+                refreshTunnelState()
                 if (api !== a) continue
                 if (ok) {
-                    if (!_connected.value && gate.onSuccess(SystemClock.elapsedRealtime())) {
+                    val reconnected = gate.onSuccess(SystemClock.elapsedRealtime())
+                    if (!_connected.value && reconnected) {
                         if (!fetched) fetch() else setConnected(true)
                     }
                     // Playlist changes are tiny: send them as soon as the server
@@ -1086,13 +1213,17 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                 } else if (_connected.value) {
                     // One lost answer isn't enough: ask again shortly.
                     delay(RECHECK_MS)
-                    if (api === a && !probe(a)) {
+                    val retryOk = api === a && probe(a)
+                    refreshTunnelState()
+                    if (api === a && !retryOk) {
                         gate.onFailure(SystemClock.elapsedRealtime())
                         setConnected(false)
                     }
                 } else {
                     gate.onFailure(SystemClock.elapsedRealtime())
                 }
+            } else {
+                refreshTunnelState()
             }
             withTimeoutOrNull(if (_connected.value) CONNECTED_EVERY_MS else DISCONNECTED_EVERY_MS) { kick.receive() }
         }
@@ -1186,5 +1317,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         const val RECHECK_MS = 5_000L
         /** The catalogue is fetched again on coming back on screen when older than this. */
         const val STALE_MS = 5 * 60_000L
+        /** Window after Wi-Fi drops so a delayed cellular onAvailable still counts as a Wi-Fi → cellular handoff. */
+        const val WIFI_HANDOFF_WINDOW_MS = 30_000L
     }
 }

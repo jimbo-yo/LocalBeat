@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,7 +133,7 @@ fun ExploreScreen(ui: Ui, lib: Library) {
         item(key = "moods-body") {
             if (moodsByCount.isEmpty()) {
                 Text(
-                    "No mood tags yet. Use AI Genres & Moods in LocalBeat Studio to tag your albums by mood.",
+                    "Albums with mood tags will appear here.",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -154,14 +155,14 @@ fun ExploreScreen(ui: Ui, lib: Library) {
         item(key = "genres-header") {
             ExploreSectionHeader(
                 title = "Genres",
-                actionLabel = if (genres.size > 1) { if (genresByCount) "Sort: A–Z" else "Sort: Size" } else null,
+                actionLabel = if (genres.size > 1) { if (genresByCount) "Sorted: Most albums" else "Sorted: A–Z" } else null,
                 onAction = { genresByCount = !genresByCount },
             )
         }
         if (genres.isEmpty()) {
             item(key = "genres-empty") {
                 Text(
-                    "None of your albums have a genre tag yet. New rips get them from MusicBrainz, or enrich them in LocalBeat Studio.",
+                    "Albums with genre tags will appear here.",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -211,7 +212,7 @@ private fun ExploreSectionHeader(title: String, actionLabel: String? = null, onA
 @Composable
 private fun RecentAlbumCard(ui: Ui, album: Album) {
     Column(modifier = Modifier.width(140.dp)) {
-        AlbumTile(album, album.artist, albumActions(ui, album)) { ui.open(Screen.AlbumPage(album.id)) }
+        AlbumTile(album, album.artist, albumActions(ui, album), showMenuButton = false) { ui.open(Screen.AlbumPage(album.id)) }
     }
 }
 
@@ -222,16 +223,17 @@ private fun MoodPill(mood: AlbumGroup, onClick: () -> Unit) {
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.minimumInteractiveComponentSize(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(mood.name, style = MaterialTheme.typography.labelLarge)
             Text(
                 "${mood.albums.size}",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabular(),
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
             )
         }

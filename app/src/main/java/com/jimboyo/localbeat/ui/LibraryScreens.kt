@@ -2,10 +2,10 @@
 
 package com.jimboyo.localbeat.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -27,11 +30,17 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jimboyo.localbeat.library.Album
 import com.jimboyo.localbeat.library.AlbumGroup
@@ -96,39 +106,43 @@ fun LibraryAlbumsScreen(ui: Ui, lib: Library) {
         AlbumSort.ARTIST -> sorted.map { it.artist }
         AlbumSort.YEAR, AlbumSort.RECENT -> null
     }
-    Column(Modifier.fillMaxSize()) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(AlbumSort.entries) { s ->
-                FilterChip(
-                    selected = sort == s,
-                    onClick = { sort = s },
-                    label = { Text(s.label) },
-                )
+    AlbumGrid(
+        ui = ui,
+        albums = sorted,
+        header = {
+            Column(Modifier.fillMaxWidth()) {
+                KeptStorageSummaryBar(ui, lib, horizontalPadding = 6.dp)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(AlbumSort.entries) { s ->
+                        FilterChip(
+                            selected = sort == s,
+                            onClick = { sort = s },
+                            label = { Text(s.label) },
+                        )
+                    }
+                }
             }
-        }
-        AlbumGrid(
-            ui = ui,
-            albums = sorted,
-            fastScrollKeys = fastScrollKeys,
-            modifier = Modifier.weight(1f),
-        ) { a ->
-            when (sort) {
-                AlbumSort.YEAR -> if (a.year > 0) "${a.year} · ${a.artist}" else a.artist
-                else -> a.artist
-            }
+        },
+        fastScrollKeys = fastScrollKeys,
+        modifier = Modifier.fillMaxSize(),
+    ) { a ->
+        when (sort) {
+            AlbumSort.YEAR -> if (a.year > 0) "${a.year} · ${a.artist}" else a.artist
+            else -> a.artist
         }
     }
 }
 
-/** Two big covers per row. */
+/** Adaptive cover grid (2 columns on compact phones, more on wide screens). */
 @Composable
 fun AlbumGrid(
     ui: Ui,
     albums: List<Album>,
     header: (@Composable () -> Unit)? = null,
+    empty: (@Composable () -> Unit)? = null,
     /** The A–Z strip, for lists sorted by title. */
     fastScroll: Boolean = false,
     /** Custom A–Z strip keys (e.g. artist names when sorted by artist). */
@@ -140,8 +154,11 @@ fun AlbumGrid(
     val useFastScroll = fastScrollKeys != null && fastScrollKeys.size >= 2
     Box(modifier) {
         val padding = if (useFastScroll) PaddingValues(start = 10.dp, end = 10.dp + FastScrollWidth, top = 8.dp, bottom = 16.dp) else listPadding(horizontal = 10)
-        LazyVerticalGrid(GridCells.Fixed(2), state = state, contentPadding = padding) {
+        LazyVerticalGrid(GridCells.Adaptive(minSize = 160.dp), state = state, contentPadding = padding) {
             if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
+            if (albums.isEmpty() && empty != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) { empty() }
+            }
             items(albums, key = { it.id }) { album ->
                 AlbumTile(album, subtitle(album), albumActions(ui, album)) { ui.open(Screen.AlbumPage(album.id)) }
             }
@@ -317,15 +334,15 @@ private fun FilteredGroupPage(
     val isFiltered = selectedSubId != null || selectedCross != null || selectedSecondary != null
     val activeMediaId = if (!isFiltered) baseMediaId else if (selectedCross == null && selectedSecondary == null && selectedSubId != null) BrowseTree.GENRE + selectedSubId else null
 
-    val header: @Composable () -> Unit = {
+    val header: @Composable (horizontalPad: Dp) -> Unit = { horizontalPad ->
         Column(Modifier.fillMaxWidth()) {
             if (subgenres.isNotEmpty()) {
                 Text(
-                    "Subgenres", Modifier.padding(start = 16.dp, top = 4.dp),
+                    "Subgenres", Modifier.padding(start = horizontalPad, top = 4.dp),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "sub-all") {
@@ -349,7 +366,7 @@ private fun FilteredGroupPage(
             }
             if (secondaryOptions.size > 1) {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(secondaryOptions, key = { "sec-${it.key}" }) { opt ->
@@ -363,7 +380,7 @@ private fun FilteredGroupPage(
             }
             if (crossOptions.size > 1) {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(crossOptions, key = { "x-${it.key}" }) { opt ->
@@ -394,9 +411,10 @@ private fun FilteredGroupPage(
                 ),
                 tracks = filteredTracks,
                 keepTarget = KeepTarget.Albums(filteredAlbums.map { it.id }, filteredTracks),
+                horizontalPadding = horizontalPad,
             )
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -406,9 +424,9 @@ private fun FilteredGroupPage(
                     modifier = Modifier.weight(1f),
                 )
                 if (filteredArtists.size > 1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CompactModePill("Albums", viewMode == GroupViewMode.ALBUMS) { viewMode = GroupViewMode.ALBUMS }
-                        CompactModePill("Artists", viewMode == GroupViewMode.ARTISTS) { viewMode = GroupViewMode.ARTISTS }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = viewMode == GroupViewMode.ALBUMS, onClick = { viewMode = GroupViewMode.ALBUMS }, label = { Text("Albums") })
+                        FilterChip(selected = viewMode == GroupViewMode.ARTISTS, onClick = { viewMode = GroupViewMode.ARTISTS }, label = { Text("Artists") })
                     }
                 }
             }
@@ -416,30 +434,37 @@ private fun FilteredGroupPage(
     }
 
     if (viewMode == GroupViewMode.ARTISTS && filteredArtists.size > 1) {
-        ArtistListRows(ui, filteredArtists, fastScroll = filteredArtists.size > 15, header = header)
+        ArtistListRows(ui, filteredArtists, fastScroll = filteredArtists.size > 15, header = { header(16.dp) })
     } else {
         AlbumGrid(
             ui = ui,
             albums = filteredAlbums,
-            header = header,
+            header = { header(6.dp) },
+            empty = if (isFiltered) {
+                {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "No albums match these filters.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = {
+                            selectedSubId = null
+                            selectedCross = null
+                            selectedSecondary = null
+                        }) {
+                            Text("Clear filters")
+                        }
+                    }
+                }
+            } else null,
             fastScrollKeys = if (filteredAlbums.size > 20) filteredAlbums.map { it.artist } else null,
         ) { a -> if (a.year > 0) "${a.artist} · ${a.year}" else a.artist }
-    }
-}
-
-@Composable
-private fun CompactModePill(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
     }
 }
 
@@ -476,90 +501,111 @@ private fun CdRipBadge() {
 /** Small tappable tag pill for Genre, Mood, or Decade metadata. */
 @Composable
 internal fun TagChip(label: String, isMood: Boolean = false, onClick: () -> Unit) {
-    Surface(
+    AssistChip(
         onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         shape = RoundedCornerShape(12.dp),
-        color = if (isMood) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (isMood) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        border = if (isMood) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = if (isMood) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = if (isMood) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        border = if (isMood) null else AssistChipDefaults.assistChipBorder(
+            enabled = true,
+            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        ),
+    )
 }
 
 @Composable
 fun AlbumPage(ui: Ui, lib: Library, album: Album) {
     val albumId = BrowseTree.ALBUM + album.id
-    LazyColumn(contentPadding = listPadding()) {
-        item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AlbumArt(album, Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f), maxPx = 1024)
-                Text(album.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
-                Text(
-                    album.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { ui.open(Screen.ArtistPage(album.artistId)) }.padding(4.dp),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (album.cdRip) CdRipBadge()
-                    Text(
-                        listOfNotNull(album.year.takeIf { it > 0 }?.toString(), plural(album.tracks.size, "song"), duration(album.durationMs)).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 600.dp) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                    AlbumHeaderSection(ui, lib, album, albumId)
                 }
-                // Tappable genre, mood, and decade chips
-                val hasTags = album.genres.isNotEmpty() || album.moods.isNotEmpty() || album.decadeId != null
-                if (hasTags) {
-                    FlowRow(
-                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        album.genres.forEach { g ->
-                            val group = lib.genreByName(g)
-                            if (group != null) {
-                                TagChip(group.name) { ui.openGenre(lib, group.id) }
-                            }
+                LazyColumn(Modifier.weight(0.58f).fillMaxHeight(), contentPadding = listPadding()) {
+                    albumTrackItems(ui, lib, album, albumId)
+                }
+            }
+        } else {
+            LazyColumn(contentPadding = listPadding()) {
+                item(key = "header") { AlbumHeaderSection(ui, lib, album, albumId) }
+                albumTrackItems(ui, lib, album, albumId)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumHeaderSection(ui: Ui, lib: Library, album: Album, albumId: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            AlbumArt(album, Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f), maxPx = 1024, cornerRadius = 14.dp)
+            Text(album.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
+            TextButton(onClick = { ui.open(Screen.ArtistPage(album.artistId)) }) {
+                Text(album.artist, style = MaterialTheme.typography.titleMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (album.cdRip) CdRipBadge()
+                Text(
+                    listOfNotNull(album.year.takeIf { it > 0 }?.toString(), plural(album.tracks.size, "song"), duration(album.durationMs)).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val hasTags = album.genres.isNotEmpty() || album.moods.isNotEmpty() || album.decadeId != null
+            if (hasTags) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    album.genres.forEach { g ->
+                        val group = lib.genreByName(g)
+                        if (group != null) {
+                            TagChip(group.name) { ui.openGenre(lib, group.id) }
                         }
-                        album.moods.forEach { m ->
-                            val group = lib.moodByName(m)
-                            if (group != null) {
-                                TagChip(group.name, isMood = true) { ui.open(Screen.MoodPage(group.id)) }
-                            }
+                    }
+                    album.moods.forEach { m ->
+                        val group = lib.moodByName(m)
+                        if (group != null) {
+                            TagChip(group.name, isMood = true) { ui.open(Screen.MoodPage(group.id)) }
                         }
-                        album.decadeId?.let { did ->
-                            album.decadeLabel?.let { dlabel ->
-                                TagChip(dlabel) { ui.open(Screen.DecadePage(did)) }
-                            }
+                    }
+                    album.decadeId?.let { did ->
+                        album.decadeLabel?.let { dlabel ->
+                            TagChip(dlabel) { ui.open(Screen.DecadePage(did)) }
                         }
                     }
                 }
             }
-            PlayButtons(
-                onPlay = { ui.player.play(albumId) }, onShuffle = { ui.player.play(albumId, shuffled = true) },
-                more = albumActions(ui, album), tracks = album.tracks,
-                keepTarget = KeepTarget.Albums(listOf(album.id), album.tracks),
-            )
         }
-        var lastDisc = 0
-        album.tracks.forEachIndexed { i, t ->
-            if (album.discCount > 1 && t.discNumber != lastDisc) {
-                lastDisc = t.discNumber
-                item(key = "disc${t.discNumber}") {
-                    Text("Disc ${t.discNumber}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
-                }
+        PlayButtons(
+            onPlay = { ui.player.play(albumId) }, onShuffle = { ui.player.play(albumId, shuffled = true) },
+            more = albumActions(ui, album), tracks = album.tracks,
+            keepTarget = KeepTarget.Albums(listOf(album.id), album.tracks),
+        )
+    }
+}
+
+private fun LazyListScope.albumTrackItems(ui: Ui, lib: Library, album: Album, albumId: String) {
+    var lastDisc = 0
+    album.tracks.forEachIndexed { i, t ->
+        if (album.discCount > 1 && t.discNumber != lastDisc) {
+            lastDisc = t.discNumber
+            item(key = "disc${t.discNumber}") {
+                Text("Disc ${t.discNumber}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
             }
-            item(key = t.id) {
-                TrackRow(
-                    t, playing = ui.player.currentTrackId == t.id,
-                    subtitle = if (t.artist.isNotBlank() && t.artist != album.artist) t.artist else null,
-                    actions = trackActions(ui, lib, t).filter { it.label != "Go to album" },
-                    leading = { TrackNumber(t) },
-                ) { ui.player.play(BrowseTree.inList(albumId, i, t.id)) }
-            }
+        }
+        item(key = t.id) {
+            TrackRow(
+                t, playing = ui.player.currentTrackId == t.id,
+                subtitle = if (t.artist.isNotBlank() && t.artist != album.artist) t.artist else null,
+                actions = trackActions(ui, lib, t).filter { it.label != "Go to album" },
+                leading = { TrackNumber(t) },
+            ) { ui.player.play(BrowseTree.inList(albumId, i, t.id)) }
         }
     }
 }
@@ -569,18 +615,20 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
     val allId = BrowseTree.ARTIST_ALL + artist.id
     val artistGenres = remember(artist, lib) { artist.genres.mapNotNull(lib::genreByName).take(4) }
     val artistMoods = remember(artist, lib) { artist.moods.mapNotNull(lib::moodByName).take(4) }
-    LazyVerticalGrid(GridCells.Fixed(2), contentPadding = listPadding(horizontal = 10)) {
+    LazyVerticalGrid(GridCells.Adaptive(minSize = 160.dp), contentPadding = listPadding(horizontal = 10)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Text(
                     "${plural(artist.albums.size, "album")} · ${plural(artist.tracks.size, "song")}",
-                    modifier = Modifier.padding(horizontal = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (artistGenres.isNotEmpty() || artistMoods.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         artistGenres.forEach { g -> TagChip(g.name) { ui.openGenre(lib, g.id) } }
                         artistMoods.forEach { m -> TagChip(m.name, isMood = true) { ui.open(Screen.MoodPage(m.id)) } }
@@ -592,6 +640,7 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
                     onPlay = { ui.player.play(allId) }, onShuffle = { ui.player.play(allId, shuffled = true) },
                     more = menu(queueActions(ui, allId) { tracks }, keepAlbumsActions(ui, albumIds, tracks)), tracks = tracks,
                     keepTarget = KeepTarget.Albums(albumIds, tracks),
+                    horizontalPadding = 6.dp,
                 )
             }
         }
@@ -603,7 +652,7 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
         }
         artist.looseTracks.forEachIndexed { i, t ->
             item(key = t.id, span = { GridItemSpan(maxLineSpan) }) {
-                TrackRow(t, playing = ui.player.currentTrackId == t.id, subtitle = null, actions = trackActions(ui, lib, t), leading = { Thumb(lib, t) }) {
+                TrackRow(t, playing = ui.player.currentTrackId == t.id, subtitle = null, actions = trackActions(ui, lib, t), startPadding = 6.dp, leading = { Thumb(lib, t) }) {
                     ui.player.play(BrowseTree.inList(allId, artist.albums.sumOf { it.tracks.size } + i, t.id))
                 }
             }

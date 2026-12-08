@@ -38,8 +38,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.jimboyo.localbeat.library.AlbumGroup
+import com.jimboyo.localbeat.library.BroadGenreGroup
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.Search
+import com.jimboyo.localbeat.library.SortKey
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.playback.BrowseTree
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +57,10 @@ fun SearchScreen(ui: Ui, lib: Library) {
     val query = ui.searchQuery
     val playlists = ui.app.allPlaylists()
     val results by produceState<Search.Results?>(null, query, lib, playlists) {
-        value = null
-        if (query.isBlank()) return@produceState
+        if (query.isBlank()) {
+            value = null
+            return@produceState
+        }
         delay(120) // let fast typing settle
         value = withContext(Dispatchers.Default) { Search.run(query, lib, playlists) }
     }
@@ -75,9 +80,51 @@ fun SearchScreen(ui: Ui, lib: Library) {
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
         )
         val r = results
+        val topMoods = remember(lib) {
+            lib.moods.sortedWith(compareByDescending<AlbumGroup> { it.albums.size }.thenBy { SortKey.of(it.name) }).take(6)
+        }
+        val topGenres = remember(lib) {
+            lib.broadGenres.sortedWith(compareByDescending<BroadGenreGroup> { it.albums.size }.thenBy { SortKey.of(it.name) }).take(6)
+        }
         LazyColumn(contentPadding = listPadding()) {
             when {
-                query.isBlank() -> item { Hint("Type a name, mood, genre, or decade: “driving”, “jangle pop”, “80s”, “springsteen thunder”.") }
+                query.isBlank() -> {
+                    item(key = "hint") { Hint("Type a name, mood, genre, or decade: “driving”, “jangle pop”, “80s”, “springsteen thunder”.") }
+                    if (topMoods.isNotEmpty()) {
+                        item(key = "quick-moods-h") { Heading("Moods") }
+                        item(key = "quick-moods") {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                topMoods.forEach { m ->
+                                    TagChip("${m.name} (${m.albums.size})", isMood = true) {
+                                        keyboard?.hide()
+                                        ui.open(Screen.MoodPage(m.id))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (topGenres.isNotEmpty()) {
+                        item(key = "quick-genres-h") { Heading("Genres") }
+                        item(key = "quick-genres") {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                topGenres.forEach { g ->
+                                    TagChip("${g.name} (${g.albums.size})") {
+                                        keyboard?.hide()
+                                        ui.openGenre(lib, g.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 r == null -> Unit
                 r.isEmpty -> item { Hint("Nothing found for “$query”.") }
             }
@@ -137,7 +184,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
                 items(r.playlists, key = { "pl-${if (it.onServer) "s" else "p"}-${it.id}" }) { p ->
                     val tracks = p.tracks(lib)
                     Row(
-                        Modifier.fillMaxWidth().clickable { keyboard?.hide(); ui.open(Screen.PlaylistPage(p.id)) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().clickable { keyboard?.hide(); ui.open(Screen.PlaylistPage(p.id)) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val cover = tracks.firstNotNullOfOrNull { t -> lib.albumOf(t)?.takeIf { a -> a.tracks.any { it.hasEmbeddedArt } } }
@@ -147,21 +194,24 @@ fun SearchScreen(ui: Ui, lib: Library) {
                             Text(p.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(plural(tracks.size, "song"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        val share = if (p.onServer) emptyList() else listOf(Action("Share") { ui.sharePlaylist(p) })
+                        MoreButton(menu(queueActions(ui, BrowseTree.PLAYLIST + p.id) { tracks }, share + keepPlaylistActions(ui, p.id, p.onServer, tracks)))
                     }
                 }
                 if (r.artists.isNotEmpty()) item(key = "h-artists") { Heading("Artists") }
                 items(r.artists, key = { "ar-" + it.id }) { artist ->
-                    Row(Modifier.fillMaxWidth().clickable { ui.open(Screen.ArtistPage(artist.id)) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); ui.open(Screen.ArtistPage(artist.id)) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         AlbumArt(coverAlbum(artist.albums), Modifier.size(48.dp), maxPx = 160)
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(plural(artist.albums.size, "album"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        MoreButton(menu(queueActions(ui, BrowseTree.ARTIST_ALL + artist.id) { artist.tracks }, keepAlbumsActions(ui, artist.albums.map { it.id }, artist.tracks)))
                     }
                 }
                 if (r.albums.isNotEmpty()) item(key = "h-albums") { Heading("Albums") }
                 items(r.albums, key = { "al-" + it.id }) { album ->
-                    Row(Modifier.fillMaxWidth().clickable { ui.open(Screen.AlbumPage(album.id)) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); ui.open(Screen.AlbumPage(album.id)) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         AlbumArt(album, Modifier.size(48.dp), maxPx = 160)
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(album.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -201,7 +251,7 @@ private fun playId(lib: Library, t: Track): String {
 
 @Composable
 private fun Heading(text: String) =
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
 
 @Composable
 private fun Hint(text: String) =

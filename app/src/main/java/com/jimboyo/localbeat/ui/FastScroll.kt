@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -74,6 +77,11 @@ fun BoxScope.FastScroll(names: List<String>, scrollTo: suspend (Int) -> Unit) {
 
     Column(
         Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(FastScrollWidth).padding(vertical = 8.dp)
+            .systemGestureExclusion()
+            .background(
+                if (active != null) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f) else Color.Transparent,
+                RoundedCornerShape(12.dp),
+            )
             .onSizeChanged { height = it.height.coerceAtLeast(1) }
             .pointerInput(index) {
                 try {
@@ -113,7 +121,7 @@ fun BoxScope.FastScroll(names: List<String>, scrollTo: suspend (Int) -> Unit) {
         // The letter, big, beside the finger.
         Box(
             Modifier.align(Alignment.TopEnd)
-                .offset { IntOffset(-(FastScrollWidth + 16.dp).roundToPx(), (touchY - 36.dp.roundToPx()).coerceAtLeast(0)) }
+                .offset { IntOffset(-(FastScrollWidth + 16.dp).roundToPx(), (touchY - 36.dp.roundToPx()).coerceIn(0, (height - 72.dp.roundToPx()).coerceAtLeast(0))) }
                 .size(72.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
