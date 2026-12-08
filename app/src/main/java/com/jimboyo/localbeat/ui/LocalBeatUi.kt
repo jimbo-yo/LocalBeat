@@ -313,6 +313,8 @@ fun LocalBeatUi(
                                         selected = ui.libraryTab == t,
                                         onClick = { ui.libraryTab = t },
                                         text = { Text(t.label, style = MaterialTheme.typography.titleSmall) },
+                                        // Only the selected tab in the accent; the others step back.
+                                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }

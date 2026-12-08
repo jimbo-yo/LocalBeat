@@ -247,7 +247,7 @@ fun SearchScreen(ui: Ui, lib: Library) {
                         AlbumArt(coverAlbum(artist.albums), Modifier.size(48.dp), maxPx = 160)
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(plural(artist.albums.size, "album"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(artistCounts(artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         MoreButton(menu(queueActions(ui, BrowseTree.ARTIST_ALL + artist.id) { artist.tracks }, keepAlbumsActions(ui, artist.albums.map { it.id }, artist.tracks)))
                     }

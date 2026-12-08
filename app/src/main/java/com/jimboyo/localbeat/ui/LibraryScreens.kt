@@ -2,6 +2,11 @@
 
 package com.jimboyo.localbeat.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.BorderStroke
 
 import androidx.compose.foundation.clickable
@@ -112,6 +117,15 @@ fun LibraryAlbumsScreen(ui: Ui, lib: Library) {
         AlbumSort.ARTIST -> sorted.map { it.artist }
         AlbumSort.YEAR, AlbumSort.RECENT -> null
     }
+    // Every sort gets a strip in the same place, so the grid keeps its width: decades by year,
+    // the year added for Recently added.
+    val jump = remember(sorted, sort) {
+        when (sort) {
+            AlbumSort.YEAR -> jumpEntries(sorted.map { a -> if (a.decade > 0) "${a.decade % 100}s".padStart(3, '0') to "${a.decade}s" else "?" to "No year" })
+            AlbumSort.RECENT -> jumpEntries(sorted.map { a -> yearAdded(a.dateAdded)?.let { y -> "'${(y % 100).toString().padStart(2, '0')}" to "$y" } ?: ("?" to "?") })
+            else -> null
+        }
+    }
     AlbumGrid(
         ui = ui,
         albums = sorted,
@@ -127,17 +141,20 @@ fun LibraryAlbumsScreen(ui: Ui, lib: Library) {
                             selected = sort == s,
                             onClick = { sort = s },
                             label = { Text(s.label) },
+                            leadingIcon = if (sort == s) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
                         )
                     }
                 }
             }
         },
         fastScrollKeys = fastScrollKeys,
+        jump = jump,
+        reserveJumpGutter = true,
         modifier = Modifier.fillMaxSize(),
     ) { a ->
         when (sort) {
-            AlbumSort.YEAR -> if (a.year > 0) "${a.year} · ${a.artist}" else a.artist
-            else -> a.artist
+            AlbumSort.YEAR -> if (a.year > 0) "${a.year} · ${shownArtist(a.artist)}" else shownArtist(a.artist)
+            else -> shownArtist(a.artist)
         }
     }
 }
@@ -153,13 +170,18 @@ fun AlbumGrid(
     fastScroll: Boolean = false,
     /** Custom A–Z strip keys (e.g. artist names when sorted by artist). */
     fastScrollKeys: List<String>? = if (fastScroll) albums.map { it.title } else null,
+    /** Other stops for the strip (decades, years added), when not A–Z. */
+    jump: List<JumpEntry>? = null,
+    /** Keep the strip's gutter even when there's no strip, so the grid's width never changes. */
+    reserveJumpGutter: Boolean = false,
     modifier: Modifier = Modifier,
     subtitle: (Album) -> String,
 ) {
     val state = rememberLazyGridState()
     val useFastScroll = fastScrollKeys != null && fastScrollKeys.size >= 2
+    val useJump = !useFastScroll && jump != null && jump.size >= 2
     Box(modifier) {
-        val padding = if (useFastScroll) PaddingValues(start = 10.dp, end = 10.dp + FastScrollWidth, top = 8.dp, bottom = 16.dp) else listPadding(horizontal = 10)
+        val padding = if (useFastScroll || useJump || reserveJumpGutter) PaddingValues(start = 10.dp, end = 10.dp + FastScrollWidth, top = 8.dp, bottom = 16.dp) else listPadding(horizontal = 10)
         LazyVerticalGrid(GridCells.Adaptive(minSize = 160.dp), state = state, contentPadding = padding) {
             if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
             if (albums.isEmpty() && empty != null) {
@@ -170,12 +192,41 @@ fun AlbumGrid(
             }
         }
         if (useFastScroll) FastScroll(fastScrollKeys!!) { i -> state.scrollToItem(i + if (header != null) 1 else 0) }
+        else if (useJump) JumpStrip(jump!!) { i -> state.scrollToItem(i + if (header != null) 1 else 0) }
     }
 }
 
+/** The calendar year of a date-added time (seconds since 1970), or null when unknown. */
+private fun yearAdded(seconds: Long): Int? =
+    if (seconds <= 0) null else java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault()).year
+
+/** Sort options for the Artists tab. */
+private enum class ArtistSort(val label: String) { NAME("Name"), MOST_SONGS("Most songs") }
+
 @Composable
 fun ArtistList(ui: Ui, lib: Library) {
-    ArtistListRows(ui, lib.artists, fastScroll = true)
+    var sort by rememberSaveable { mutableStateOf(ArtistSort.NAME) }
+    val artists = remember(lib, sort) {
+        when (sort) {
+            ArtistSort.NAME -> lib.artists
+            ArtistSort.MOST_SONGS -> lib.artists.sortedByDescending { it.tracks.size }
+        }
+    }
+    ArtistListRows(ui, artists, fastScroll = sort == ArtistSort.NAME, reserveGutter = true, header = {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(ArtistSort.entries) { s ->
+                FilterChip(
+                    selected = sort == s,
+                    onClick = { sort = s },
+                    label = { Text(s.label) },
+                    leadingIcon = if (sort == s) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
+                )
+            }
+        }
+    })
 }
 
 @Composable
@@ -183,11 +234,12 @@ private fun ArtistListRows(
     ui: Ui,
     artists: List<Artist>,
     fastScroll: Boolean,
+    reserveGutter: Boolean = false,
     header: (@Composable () -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-        val padding = if (fastScroll) PaddingValues(end = FastScrollWidth, top = 8.dp, bottom = 16.dp) else listPadding()
+        val padding = if (fastScroll || reserveGutter) PaddingValues(end = FastScrollWidth, top = 8.dp, bottom = 16.dp) else listPadding()
         LazyColumn(state = state, contentPadding = padding) {
             if (header != null) item(key = "header") { header() }
             items(artists, key = { it.id }) { artist ->
@@ -197,8 +249,8 @@ private fun ArtistListRows(
                 ) {
                     AlbumArt(coverAlbum(artist.albums), Modifier.size(64.dp), maxPx = 200)
                     Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                        Text(artist.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${plural(artist.albums.size, "album")} · ${plural(artist.tracks.size, "song")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(shownArtist(artist.name), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(artistCounts(artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     MoreButton(menu(queueActions(ui, BrowseTree.ARTIST_ALL + artist.id) { artist.tracks }, keepAlbumsActions(ui, artist.albums.map { it.id }, artist.tracks)))
                 }
@@ -627,16 +679,26 @@ fun SongList(ui: Ui, lib: Library) {
     val state = rememberLazyListState()
     Box {
         LazyColumn(state = state, contentPadding = PaddingValues(end = FastScrollWidth, top = 8.dp, bottom = 16.dp)) {
+            item(key = "header") {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(plural(lib.tracks.size, "song"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AccentPill(onClick = { ui.replaceQueue { ui.player.play(BrowseTree.SONGS, shuffled = true) } }) {
+                        Icon(Icons.Default.Shuffle, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Shuffle", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
             itemsIndexedKeyed(lib.tracks) { i, t ->
                 TrackRow(
                     t, playing = ui.player.currentTrackId == t.id,
-                    subtitle = listOf(t.artist.ifBlank { t.filedUnder }, t.album).filter { it.isNotBlank() }.joinToString(" · "),
+                    subtitle = listOf(shownArtist(t.artist.ifBlank { t.filedUnder }), t.album).filter { it.isNotBlank() }.joinToString(" · "),
                     actions = trackActions(ui, lib, t),
                     leading = { Thumb(lib, t) },
                 ) { ui.player.play(BrowseTree.inList(BrowseTree.SONGS, i, t.id)) }
             }
         }
-        FastScroll(lib.tracks.map { it.title }) { state.scrollToItem(it) }
+        FastScroll(lib.tracks.map { it.title }) { state.scrollToItem(it + 1) }
     }
 }
 
@@ -782,7 +844,7 @@ fun ArtistPage(ui: Ui, lib: Library, artist: Artist) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Text(
-                    "${plural(artist.albums.size, "album")} · ${plural(artist.tracks.size, "song")}",
+                    artistCounts(artist),
                     modifier = Modifier.padding(horizontal = 6.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
