@@ -157,14 +157,8 @@ fun EqualizerScreen(ui: Ui) {
 private fun EqGraph(gains: List<Float>, enabled: Boolean, modifier: Modifier, onChange: (Int, Float) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val accent = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.6f)
-    val prism = enabled && LocalPrism.current
-    val fillBrush = remember(prism, accent) {
-        if (prism) Brush.horizontalGradient(listOf(Prism.cyan, Prism.blue, Prism.violet, Prism.magenta, Prism.amber).map { it.copy(alpha = 0.16f) })
-        else Brush.horizontalGradient(listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.15f)))
-    }
-    val strokeBrush = remember(prism, accent) {
-        if (prism) Prism.gradient else Brush.horizontalGradient(listOf(accent, accent))
-    }
+    val fillBrush = remember(accent) { Brush.horizontalGradient(listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.15f))) }
+    val strokeBrush = remember(accent) { Brush.horizontalGradient(listOf(accent, accent)) }
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val valueStyle = MaterialTheme.typography.labelMedium.copy(color = colors.onSurface)
@@ -242,7 +236,7 @@ private fun EqGraph(gains: List<Float>, enabled: Boolean, modifier: Modifier, on
             gains.forEachIndexed { i, db ->
                 val c = Offset((i + 0.5f) * colW, y(db))
                 val big = i == dragging
-                val knobColor = if (prism) prismAt(i / (Eq.BANDS - 1f)) else accent
+                val knobColor = accent
                 drawCircle(colors.surface, radius = (if (big) 13 else 10).dp.toPx(), center = c)
                 drawCircle(knobColor, radius = (if (big) 11 else 8).dp.toPx(), center = c)
                 if (big) {

@@ -37,7 +37,7 @@ fun isCurrent(trackId: String?): Boolean = trackId != null && LocalPlayer.curren
  * and hold still (low) while paused.
  */
 @Composable
-fun PlayingBars(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary, size: Dp = 20.dp) {
+fun PlayingBars(modifier: Modifier = Modifier, color: Color = LocalPlayColors.current.fill, size: Dp = 20.dp) {
     val playing = LocalPlayer.current?.isPlaying == true
     val still = floatArrayOf(0.45f, 0.75f, 0.35f, 0.6f)
     val heights: List<State<Float>>? = if (playing) {
@@ -51,8 +51,6 @@ fun PlayingBars(modifier: Modifier = Modifier, color: Color = MaterialTheme.colo
             )
         }
     } else null
-    // Prism: each bar a step along the gradient.
-    val prism = LocalPrism.current && color == MaterialTheme.colorScheme.primary
     Canvas(modifier.size(size)) {
         val n = still.size
         val gap = this.size.width / (n * 3f)
@@ -60,7 +58,7 @@ fun PlayingBars(modifier: Modifier = Modifier, color: Color = MaterialTheme.colo
         for (i in 0 until n) {
             val h = this.size.height * (heights?.get(i)?.value ?: still[i])
             drawRoundRect(
-                if (prism) prismAt(0.1f + 0.25f * i) else color, topLeft = Offset(i * (barW + gap), this.size.height - h), size = Size(barW, h),
+                color, topLeft = Offset(i * (barW + gap), this.size.height - h), size = Size(barW, h),
                 cornerRadius = CornerRadius(barW / 2, barW / 2),
             )
         }

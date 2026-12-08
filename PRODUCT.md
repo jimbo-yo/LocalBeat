@@ -25,8 +25,8 @@ Your own music, read correctly, with no accounts and no data collection. The Off
 ## Capabilities and Constraints
 - Jetpack Compose UI, Media3 `MediaLibraryService` (drives Android Auto, lock screen, notification, Bluetooth), minSdk 33.
 - 10-band equalizer, gapless playback, queues, playlists (.m3u8 shareable), genres, subgenres, moods, occasions, decades, CD rip badge, voice search.
-- Selectable bundled fonts (Figtree default, Inter, Nunito Sans, Atkinson Hyperlegible Next); light / dark / follow-system; Prism or Material You colours.
-- The current terms (`GLOSSARY.md`) and the shared Prism look are the incumbent choices, not locked: they can change, but in step across the suite.
+- Selectable bundled fonts (Figtree default, Inter, Nunito Sans, Atkinson Hyperlegible Next); light / dark / follow-system; Listening Room or Material You colours.
+- The current terms (`GLOSSARY.md`) and the shared Listening Room look (replaced Prism on 2026-12-08) are the incumbent choices, not locked: they can change, but in step across the suite.
 - Undecided: lyrics (only from files, if ever); Play Store release.
 
 ## Brand Commitments

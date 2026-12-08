@@ -6,7 +6,6 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -63,81 +62,102 @@ private fun typography(family: FontFamily): Typography {
 }
 
 /**
- * "Prism", the LocalBeat suite's look (same as LocalBeat Studio on the
- * desktop): ink-dark surfaces and one signature accent, the prism gradient,
- * like light on the data side of a CD. Keep in step with CDRipPipeline
- * `app/gui/src/theme.rs`.
+ * "Listening Room", the LocalBeat suite's look (same as LocalBeat Studio on the
+ * desktop): the room the records live in. Walnut-dark ground, turntable-felt
+ * green fields that own the player strip and the bottom bar, and brass only on
+ * play actions and what is playing. Flat fills, no gradients. Keep in step with
+ * LocalBeatStudio `gui/src/theme.rs`.
  */
-object Prism {
-    val cyan = Color(0xFF3EE0FF)
-    val blue = Color(0xFF5B8CFF)
-    val violet = Color(0xFFA06BFF)
-    val magenta = Color(0xFFFF5FA8)
-    val amber = Color(0xFFFFB547)
-    val accent = Color(0xFF8476FF)
-    val ok = Color(0xFF3DDC97)
+object Room {
+    val walnut = Color(0xFF1C1612)
+    val felt = Color(0xFF2E4636)
+    val feltDeep = Color(0xFF24382B)
+    val brass = Color(0xFFC9A04E)
+    /** Brass for text and fills on the light ground (contrast). */
+    val brassDark = Color(0xFF7E5B12)
+    val cream = Color(0xFFEDE6DA)
+    val dust = Color(0xFFA39887)
+    val feltText = Color(0xFFB9C4B6)
+    val ok = Color(0xFF7FB58C)
     val brandGold = Color(0xFFF2B33D)
     val brandNavy = Color(0xFF1B2A3A)
 
-    /** The gradient, left to right. */
-    val gradient = Brush.horizontalGradient(listOf(cyan, blue, violet, magenta, amber))
-
-    /** Deeper stops for solid-filled buttons so white text/icons clear WCAG AA across the full width. */
-    val buttonGradient = Brush.horizontalGradient(
-        listOf(Color(0xFF007B9E), Color(0xFF2F5CD6), Color(0xFF6B3FD6), Color(0xFFC42B78), Color(0xFFA65A00))
-    )
-
-    /** Tighter 3-stop spectrum for circular play/pause buttons so small circles stay crisp. */
-    val circleButtonGradient = Brush.linearGradient(
-        listOf(Color(0xFF2F5CD6), Color(0xFF6B3FD6), Color(0xFFC42B78))
-    )
+    /** Sage: the interface accent (links, selection, switches, headings); brass is kept for playing. */
+    val sage = Color(0xFF9CC2A5)
 
     val dark = darkColorScheme(
-        primary = accent, onPrimary = Color(0xFF0E0D1F),
-        primaryContainer = Color(0xFF2E2A66), onPrimaryContainer = Color(0xFFDAD5FF),
-        secondary = blue, onSecondary = Color(0xFF0E0D1F),
-        secondaryContainer = Color(0xFF232C4D), onSecondaryContainer = Color(0xFFD6E2FF),
-        tertiary = magenta, onTertiary = Color(0xFF0E0D1F),
-        tertiaryContainer = Color(0xFF4A1D35), onTertiaryContainer = Color(0xFFFFD8E8),
-        background = Color(0xFF10121C), onBackground = Color(0xFFECEEF7),
-        surface = Color(0xFF10121C), onSurface = Color(0xFFECEEF7),
+        primary = sage, onPrimary = Color(0xFF13241A),
+        primaryContainer = Color(0xFF2A3A2E), onPrimaryContainer = Color(0xFFD5E3D8),
+        secondary = sage, onSecondary = Color(0xFF13241A),
+        secondaryContainer = Color(0xFF262A21), onSecondaryContainer = Color(0xFFD5E3D8),
+        tertiary = Color(0xFFD9937A), onTertiary = Color(0xFF2A130B),
+        tertiaryContainer = Color(0xFF4A2A1E), onTertiaryContainer = Color(0xFFFFDBCF),
+        background = walnut, onBackground = cream,
+        surface = walnut, onSurface = cream,
         // Not exactly surfaceContainerHigh: Material picks a panel's text colour by
         // matching its colour, and surfaceVariant (muted text) would win.
-        surfaceVariant = Color(0xFF22263A), onSurfaceVariant = Color(0xFF9AA0B8),
-        surfaceContainerLowest = Color(0xFF0B0C14), surfaceContainerLow = Color(0xFF141624),
-        surfaceContainer = Color(0xFF171A28), surfaceContainerHigh = Color(0xFF1F2335),
-        surfaceContainerHighest = Color(0xFF262B40),
-        surfaceTint = accent, inverseSurface = Color(0xFFECEEF7), inverseOnSurface = Color(0xFF141625),
-        inversePrimary = Color(0xFF5B4BFF),
-        outline = Color(0xFF646A85), outlineVariant = Color(0xFF2A2F45),
-        error = Color(0xFFFF6B6B), onError = Color(0xFF2B080A),
-        errorContainer = Color(0xFF4D1F24), onErrorContainer = Color(0xFFFFDAD6),
+        surfaceVariant = Color(0xFF31281F), onSurfaceVariant = dust,
+        surfaceContainerLowest = Color(0xFF15100C), surfaceContainerLow = Color(0xFF211A15),
+        surfaceContainer = Color(0xFF261E18), surfaceContainerHigh = Color(0xFF2D241D),
+        surfaceContainerHighest = Color(0xFF362B23),
+        surfaceTint = sage, inverseSurface = cream, inverseOnSurface = walnut,
+        inversePrimary = felt,
+        outline = Color(0xFF6E6256), outlineVariant = Color(0xFF3A3029),
+        error = Color(0xFFE5735F), onError = Color(0xFF2B0E08),
+        errorContainer = Color(0xFF4D2219), onErrorContainer = Color(0xFFFFDAD3),
         scrim = Color.Black,
     )
 
     val light = lightColorScheme(
-        primary = Color(0xFF5B4BFF), onPrimary = Color.White,
-        primaryContainer = Color(0xFFE6E2FF), onPrimaryContainer = Color(0xFF1C1260),
-        secondary = Color(0xFF3D6FE8), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFDDE6FF), onSecondaryContainer = Color(0xFF0F2350),
-        tertiary = Color(0xFFC42B78), onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFFFDCEA), onTertiaryContainer = Color(0xFF4A0F2C),
-        background = Color(0xFFF8F8FC), onBackground = Color(0xFF141625),
-        surface = Color(0xFFF8F8FC), onSurface = Color(0xFF141625),
-        surfaceVariant = Color(0xFFE9EAF3), onSurfaceVariant = Color(0xFF5C617A),
-        surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF2F2F9),
-        surfaceContainer = Color(0xFFEEEEF6), surfaceContainerHigh = Color(0xFFE8E8F2),
-        surfaceContainerHighest = Color(0xFFE2E3EE),
-        surfaceTint = Color(0xFF5B4BFF), inverseSurface = Color(0xFF242638), inverseOnSurface = Color(0xFFF1F1F8),
-        inversePrimary = accent,
-        outline = Color(0xFF9296AC), outlineVariant = Color(0xFFDEE0EC),
-        error = Color(0xFFD93A3A), onError = Color.White,
-        errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
+        primary = felt, onPrimary = Color.White,
+        primaryContainer = Color(0xFFD7E5DA), onPrimaryContainer = Color(0xFF16291D),
+        secondary = felt, onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE4E9E0), onSecondaryContainer = Color(0xFF1E3326),
+        tertiary = Color(0xFF9A4B30), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFFFDBCF), onTertiaryContainer = Color(0xFF3A1206),
+        background = Color(0xFFF3EFE8), onBackground = Color(0xFF1F1A15),
+        surface = Color(0xFFF3EFE8), onSurface = Color(0xFF1F1A15),
+        surfaceVariant = Color(0xFFE5DED3), onSurfaceVariant = Color(0xFF6B6156),
+        surfaceContainerLowest = Color(0xFFFBF9F5), surfaceContainerLow = Color(0xFFEEE9E1),
+        surfaceContainer = Color(0xFFE9E3DA), surfaceContainerHigh = Color(0xFFE3DCD2),
+        surfaceContainerHighest = Color(0xFFDCD4C9),
+        surfaceTint = felt, inverseSurface = Color(0xFF2D241D), inverseOnSurface = cream,
+        inversePrimary = sage,
+        outline = Color(0xFF8F8478), outlineVariant = Color(0xFFD8D0C4),
+        error = Color(0xFFB3261E), onError = Color.White,
+        errorContainer = Color(0xFFF9DEDC), onErrorContainer = Color(0xFF410E0B),
         scrim = Color.Black,
+    )
+
+    /** The felt fields (player strip, bottom bar): the same in light and dark mode. */
+    val felted = dark.copy(
+        primary = cream, onPrimary = felt,
+        surface = felt, onSurface = cream, background = felt, onBackground = cream,
+        surfaceContainer = felt, surfaceContainerHigh = felt, surfaceContainerLow = felt,
+        surfaceVariant = feltDeep, onSurfaceVariant = feltText,
+        secondaryContainer = brass, onSecondaryContainer = walnut,
+        outlineVariant = feltDeep,
     )
 }
 
-/** Prism or Material You colours, in the chosen light/dark mode and font. */
+/** The colours of play actions and of what is playing: brass in Listening Room, primary with Material You. */
+data class PlayColors(val fill: Color, val onFill: Color)
+
+val LocalPlayColors = androidx.compose.runtime.staticCompositionLocalOf { PlayColors(Room.brass, Room.walnut) }
+
+/**
+ * Lays the content on a felt field (Listening Room); with Material You colours it
+ * keeps the wallpaper scheme.
+ */
+@Composable
+fun Felt(content: @Composable () -> Unit) {
+    if (!LocalRoom.current) return content()
+    androidx.compose.runtime.CompositionLocalProvider(LocalPlayColors provides PlayColors(Room.brass, Room.walnut)) {
+        MaterialTheme(colorScheme = Room.felted, typography = MaterialTheme.typography, content = content)
+    }
+}
+
+/** Listening Room or Material You colours, in the chosen light/dark mode and font. */
 @Composable
 fun LocalBeatTheme(mode: ThemeMode, style: ColorStyle, font: AppFont, content: @Composable () -> Unit) {
     val dark = when (mode) {
@@ -147,11 +167,16 @@ fun LocalBeatTheme(mode: ThemeMode, style: ColorStyle, font: AppFont, content: @
     }
     val context = LocalContext.current
     val colors = when (style) {
-        ColorStyle.PRISM -> if (dark) Prism.dark else Prism.light
+        ColorStyle.ROOM -> if (dark) Room.dark else Room.light
         ColorStyle.WALLPAPER -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
     val type = remember(font) { typography(fontFamily(font)) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalPrism provides (style == ColorStyle.PRISM)) {
+    val play = when {
+        style != ColorStyle.ROOM -> PlayColors(colors.primary, colors.onPrimary)
+        dark -> PlayColors(Room.brass, Room.walnut)
+        else -> PlayColors(Room.brassDark, Color.White)
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalRoom provides (style == ColorStyle.ROOM), LocalPlayColors provides play) {
         MaterialTheme(colorScheme = colors, typography = type, content = content)
     }
 }

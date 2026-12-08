@@ -222,7 +222,7 @@ fun PlayButtons(
     val here = player != null && current != null && tracks.any { it.id == current }
     val pause = here && player?.isPlaying == true
     Row(Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        PrismPill(onClick = { if (here) player?.togglePlay() else onPlay() }) {
+        AccentPill(onClick = { if (here) player?.togglePlay() else onPlay() }) {
             Icon(if (pause) Icons.Default.Pause else Icons.Default.PlayArrow, null)
             Spacer(Modifier.width(6.dp))
             Text(if (pause) "Pause" else "Play", style = MaterialTheme.typography.labelLarge)
@@ -282,7 +282,7 @@ fun TrackRow(
     trailing: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
-    val color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val color = if (playing) LocalPlayColors.current.fill else MaterialTheme.colorScheme.onSurface
     Row(modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = startPadding, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         leading()
         Column(Modifier.weight(1f).padding(start = 16.dp, top = 6.dp, bottom = 6.dp)) {

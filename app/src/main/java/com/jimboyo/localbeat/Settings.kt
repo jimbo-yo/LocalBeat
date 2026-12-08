@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) { SYSTEM("Follow system"), LIGHT("Light"), DARK("Dark") }
 
-/** Colours: LocalBeat's own "Prism" (shared with LocalBeat Studio), or Material You from the wallpaper. */
-enum class ColorStyle(val label: String) { PRISM("Prism (LocalBeat)"), WALLPAPER("Wallpaper colors (Material You)") }
+/** Colours: LocalBeat's own "Listening Room" (shared with LocalBeat Studio), or Material You from the wallpaper. */
+enum class ColorStyle(val label: String) { ROOM("Listening Room (LocalBeat)"), WALLPAPER("Wallpaper colors (Material You)") }
 
 enum class AppFont(val label: String) {
     FIGTREE("Figtree"), INTER("Inter"), NUNITO_SANS("Nunito Sans"), ATKINSON("Atkinson Hyperlegible")
@@ -22,7 +22,7 @@ class Settings(context: Context) {
     private val _theme = MutableStateFlow(enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM))
     val theme: StateFlow<ThemeMode> = _theme.asStateFlow()
 
-    private val _colors = MutableStateFlow(enumOr(prefs.getString("colors", null), ColorStyle.PRISM))
+    private val _colors = MutableStateFlow(enumOr(prefs.getString("colors", null), ColorStyle.ROOM))
     val colors: StateFlow<ColorStyle> = _colors.asStateFlow()
 
     private val _font = MutableStateFlow(enumOr(prefs.getString("font", null), AppFont.FIGTREE))

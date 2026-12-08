@@ -22,7 +22,7 @@ An Android music player for a personal music library, part of the LocalBeat suit
 - **Android Auto**: Media3 `MediaLibraryService` with browse tree, artwork
   provider, and voice search support.
 - **Audio & UI**: 10-band equalizer, gapless playback, queues, `.m3u8` playlists,
-  genres, decades, selectable bundled fonts, and Prism / Material You themes.
+  genres, decades, selectable bundled fonts, and Listening Room / Material You themes.
 
 ## Build
 
