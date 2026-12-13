@@ -158,10 +158,10 @@ interface MusicServer {
     /**
      * Whether server songs can play right now: the server is on, answering, and
      * allowed (not on mobile data with that turned off). While false, the lists
-     * show only what's on the phone and server songs in the queue are skipped.
-     * Drops at once on a failure; comes back only once the server has answered
-     * steadily for a while (see [ConnectionGate]), so patchy coverage doesn't
-     * flip it in and out.
+     * show only what's on the phone and server songs in the queue are skipped
+     * (unless the player already has them whole: `playback/StreamAhead`).
+     * Drops at once on a failure; comes back once the server has answered
+     * steadily for a few seconds (see [ConnectionGate]).
      */
     val connected: StateFlow<Boolean>
 
@@ -217,14 +217,6 @@ interface MusicServer {
      */
     fun streamBlockedReason(): String?
 
-    /**
-     * Fetches a whole server song in the background as it starts playing, so the
-     * server finishes converting it. Navidrome streams a song it's still
-     * converting without seeking; once converted it serves it with seeking.
-     */
-    fun fetchWhole(track: Track)
-    /** True once [fetchWhole] finished for this song: reloading it now gives a seekable stream. */
-    fun wholeSongReady(track: Track): Boolean
     /** A server song's cover image, or null. Blocking: call off the main thread. */
     fun coverBytes(track: Track): ByteArray?
 }

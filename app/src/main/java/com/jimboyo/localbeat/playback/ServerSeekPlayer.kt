@@ -25,15 +25,16 @@ import com.jimboyo.localbeat.server.MusicServer
 /**
  * Seeking in music-server songs (Connected edition). Navidrome streams a song
  * it's still converting without seeking, so ExoPlayer can't seek in it. Once the
- * whole song has been fetched ([MusicServer.fetchWhole]) the server has it
- * converted, and reloading the song gives a stream that can seek: so a seek on
- * an unseekable server song reloads it at the new position.
+ * player has read the whole song it is on the phone ([StreamAhead], [onPhoneWhole]),
+ * and reloading it gives a stream that can seek: so a seek on an unseekable
+ * server song reloads it at the new position.
  */
 @OptIn(UnstableApi::class)
 class ServerSeekPlayer(
     player: Player,
     private val context: Context,
     private val server: () -> MusicServer?,
+    private val onPhoneWhole: (Track) -> Boolean,
     private val trackOf: (mediaId: String) -> Track?,
 ) : ForwardingPlayer(player) {
 
@@ -157,7 +158,7 @@ class ServerSeekPlayer(
         val s = server() ?: return false
         val item = currentMediaItem ?: return false
         val track = trackOf(item.mediaId)?.takeIf { it.onServer } ?: return false
-        if (!s.wholeSongReady(track)) {
+        if (!onPhoneWhole(track)) {
             Toast.makeText(context, "Still loading this song from the server; seeking works in a few seconds.", Toast.LENGTH_SHORT).show()
             return true
         }

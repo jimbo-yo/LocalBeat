@@ -14,7 +14,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import android.widget.Toast
 import androidx.media3.common.PlaybackException
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -35,6 +34,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.jimboyo.localbeat.LocalBeatApp
 import com.jimboyo.localbeat.library.Library
+import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.server.StreamBlockedException
 import com.jimboyo.localbeat.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +58,7 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val app get() = application as LocalBeatApp
     private lateinit var player: ExoPlayer
+    private val ahead by lazy { StreamAhead.get(this) }
     private lateinit var tree: BrowseTree
     private var session: MediaLibrarySession? = null
     /** Don't save over the stored queue until it has been restored. */
@@ -83,17 +84,19 @@ class PlaybackService : MediaLibraryService() {
                     .build()
         }
         // Server songs (Connected edition) are checked as they start: the copy on the
-        // phone if there is one, else the stream, if allowed (e.g. Wi-Fi only).
-        val dataSources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this)) { spec ->
+        // phone if there is one, else the stream, if allowed (e.g. Wi-Fi only). Streams
+        // read before are on the phone whole (StreamAhead) and play without the server.
+        val dataSources = ResolvingDataSource.Factory(ahead.dataSourceFactory(this)) { spec ->
             val server = app.server
             val uri = server?.resolve(spec.uri) ?: spec.uri
             if (uri.scheme == "localbeat") throw StreamBlockedException("Music server is turned off")
-            if (uri.scheme == "http" || uri.scheme == "https") {
+            if ((uri.scheme == "http" || uri.scheme == "https") && !ahead.isCached(uri)) {
                 server?.streamBlockedReason()?.let { throw StreamBlockedException(it) }
             }
             if (uri == spec.uri) spec else spec.withUri(uri)
         }
         player = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(StreamAhead.loadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -137,11 +140,6 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
-                // A server song started playing: fetch it whole, so seeking works in it soon.
-                if (player.playWhenReady && events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
-                    val id = player.currentMediaItem?.mediaId?.let(BrowseTree::trackIdOf)
-                    id?.let { app.library.library.value?.track(it) }?.takeIf { it.onServer }?.let { app.server?.fetchWhole(it) }
-                }
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
                         Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
@@ -164,7 +162,7 @@ class PlaybackService : MediaLibraryService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val sessionPlayer = ServerSeekPlayer(player, this, { app.server }) { id ->
+        val sessionPlayer = ServerSeekPlayer(player, this, { app.server }, ::onPhoneWhole) { id ->
             BrowseTree.trackIdOf(id)?.let { app.library.library.value?.track(it) }
         }
         session = MediaLibrarySession.Builder(this, sessionPlayer, Callback())
@@ -263,6 +261,10 @@ class PlaybackService : MediaLibraryService() {
      * Moves to the next song in the queue (in play order, shuffle included) that
      * plays without the server, and plays it. False if there is none.
      */
+    /** A server song read whole before: it plays and seeks without the server. */
+    private fun onPhoneWhole(track: Track): Boolean =
+        track.onServer && app.server?.streamUri(track)?.let(ahead::isCached) == true
+
     private fun skipToPlayable(): Boolean {
         val lib = app.library.library.value ?: return false
         val kept = app.server?.offline?.value?.ready.orEmpty()
@@ -275,7 +277,7 @@ class PlaybackService : MediaLibraryService() {
             i = timeline.getNextWindowIndex(i, repeat, player.shuffleModeEnabled)
             if (i == C.INDEX_UNSET || i == start) return false
             val track = BrowseTree.trackIdOf(player.getMediaItemAt(i).mediaId)?.let(lib::track) ?: continue
-            if (!track.onServer || track.id in kept) break
+            if (!track.onServer || track.id in kept || onPhoneWhole(track)) break
         }
         player.seekTo(i, 0)
         player.prepare()

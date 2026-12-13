@@ -1191,7 +1191,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
 
     /**
      * Connected: ask every 30 s; two failed answers 5 s apart disconnect.
-     * Not connected: ask every 15 s; reconnect once the server has answered
+     * Not connected: ask every 5 s; reconnect once the server has answered
      * steadily for [STEADY_MS]. Network changes and stream failures ask at once.
      */
     private suspend fun watch() {
@@ -1249,41 +1249,6 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         Log.i(TAG, "Server: ${if (on) "connected" else "not connected"}")
     }
 
-    /** Songs fetched whole recently (the server's conversion cache is size-limited, so only the last few). */
-    private val wholeSongs = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-    private var wholeJob: Job? = null
-
-    override fun fetchWhole(track: Track) {
-        val a = api ?: return
-        if (!track.onServer || wholeSongReady(track) || offlineFile(track.id) != null || streamBlockedReason() != null) return
-        wholeJob?.cancel()
-        wholeJob = scope.launch {
-            val c = URL(a.streamUrl(track.serverSongId)).openConnection() as HttpURLConnection
-            try {
-                c.connectTimeout = 8_000
-                c.readTimeout = 60_000
-                if (c.responseCode != 200) return@launch
-                val buf = ByteArray(64 * 1024)
-                c.inputStream.use { input ->
-                    while (true) {
-                        if (!isActive) return@launch
-                        if (input.read(buf) < 0) break
-                    }
-                }
-                synchronized(wholeSongs) {
-                    wholeSongs += track.serverSongId
-                    while (wholeSongs.size > 10) wholeSongs.remove(wholeSongs.first())
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Fetching ${track.title}: ${e.message}")
-            } finally {
-                c.disconnect()
-            }
-        }
-    }
-
-    override fun wholeSongReady(track: Track) = track.serverSongId in wholeSongs
-
     override fun coverBytes(track: Track): ByteArray? {
         // A kept song may carry its cover (LocalBeat's server keeps it; Navidrome's conversion doesn't).
         offlineFile(track.id)?.let { f ->
@@ -1310,10 +1275,15 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     private companion object {
         const val TAG = "LocalBeat"
         const val MAX_COVER_BYTES = 16 * 1024 * 1024
-        /** How long the server must answer without a failure before reconnecting. */
-        const val STEADY_MS = 120_000L
+        /**
+         * How long the server must answer without a failure before reconnecting: two
+         * answers in a row, not one lucky one. Short, because a dropout costs nothing
+         * while the player has the songs ahead on the phone (StreamAhead).
+         */
+        const val STEADY_MS = 8_000L
         const val CONNECTED_EVERY_MS = 30_000L
-        const val DISCONNECTED_EVERY_MS = 15_000L
+        /** While out of reach (and in use), ask this often, so music comes back soon after coverage does. */
+        const val DISCONNECTED_EVERY_MS = 5_000L
         const val RECHECK_MS = 5_000L
         /** The catalogue is fetched again on coming back on screen when older than this. */
         const val STALE_MS = 5 * 60_000L
