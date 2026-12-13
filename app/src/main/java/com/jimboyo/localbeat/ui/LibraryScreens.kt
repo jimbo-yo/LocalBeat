@@ -56,6 +56,7 @@ import androidx.compose.material3.Switch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -376,6 +377,14 @@ private fun IncludeChristmasSwitch(ui: Ui, modifier: Modifier = Modifier) {
 
 private enum class CrossFilterKind { NONE, DECADE, MOOD, BROAD_GENRE }
 
+/** The chips turned on in one filter row; saved as a list so it survives rotation and process death. */
+private val SelectionSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+
+/** The chip rows that filter together (the subgenre row picks the songs they filter). */
+private enum class FilterRow { CROSS, SECONDARY, ENERGY, FAMILIARITY }
+
+private fun Set<String>.toggle(key: String) = if (key in this) this - key else this + key
+
 @Composable
 private fun FilteredGroupPage(
     ui: Ui,
@@ -390,10 +399,12 @@ private fun FilteredGroupPage(
     topContent: (@Composable (horizontalPad: Dp) -> Unit)? = null,
 ) {
     var selectedSubId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedCross by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedSecondary by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedEnergy by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFamiliarity by rememberSaveable { mutableStateOf<String?>(null) }
+    // Each row is multi-select: a song matches a row if it matches any chip on in it, and must
+    // match every row that has a chip on (80s or 90s, and Rock or Pop, and Low or Medium energy).
+    var selectedCross by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(emptySet<String>()) }
+    var selectedSecondary by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(emptySet<String>()) }
+    var selectedEnergy by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(emptySet<String>()) }
+    var selectedFamiliarity by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(emptySet<String>()) }
     var viewMode by rememberSaveable { mutableStateOf(defaultViewMode) }
 
     val subTracks = remember(baseTracks, subgenres, selectedSubId) {
@@ -447,13 +458,36 @@ private fun FilteredGroupPage(
             .map { FilterOption(it.key, display[it.key] ?: it.key, it.value) }
     }
 
+    /** Whether [t] passes every row's chips, leaving out the row [except]. */
+    fun passes(t: Track, except: FilterRow?): Boolean =
+        (except == FilterRow.CROSS || selectedCross.isEmpty() || selectedCross.any { matches(t, crossFilterKind, it) }) &&
+            (except == FilterRow.SECONDARY || selectedSecondary.isEmpty() || selectedSecondary.any { matches(t, secondaryKind, it) }) &&
+            (except == FilterRow.ENERGY || selectedEnergy.isEmpty() || fold(t.energy) in selectedEnergy) &&
+            (except == FilterRow.FAMILIARITY || selectedFamiliarity.isEmpty() || fold(t.familiarity) in selectedFamiliarity)
+
+    fun keysOf(t: Track, kind: CrossFilterKind): List<String> = when (kind) {
+        CrossFilterKind.NONE -> emptyList()
+        CrossFilterKind.DECADE -> listOfNotNull(t.decadeLabel)
+        CrossFilterKind.MOOD -> t.moodList.map(::fold).distinct()
+        CrossFilterKind.BROAD_GENRE -> listOfNotNull(lib.broadGenreOf(t)?.let { fold(it.name) })
+    }
+
+    // A chip's count is how many songs you'd see with it turned on: the songs that pass the other
+    // rows' chips and carry this chip's value (within a row, chips add songs, so its own row is left out).
+    val counts = remember(subTracks, selectedCross, selectedSecondary, selectedEnergy, selectedFamiliarity, crossFilterKind, secondaryKind, lib) {
+        fun rowCounts(row: FilterRow, keys: (Track) -> List<String>) =
+            subTracks.filter { passes(it, row) }.flatMap(keys).groupingBy { it }.eachCount()
+        mapOf(
+            FilterRow.CROSS to rowCounts(FilterRow.CROSS) { keysOf(it, crossFilterKind) },
+            FilterRow.SECONDARY to rowCounts(FilterRow.SECONDARY) { keysOf(it, secondaryKind) },
+            FilterRow.ENERGY to rowCounts(FilterRow.ENERGY) { t -> listOfNotNull(fold(t.energy).takeIf { t.energy.isNotBlank() }) },
+            FilterRow.FAMILIARITY to rowCounts(FilterRow.FAMILIARITY) { t -> listOfNotNull(fold(t.familiarity).takeIf { t.familiarity.isNotBlank() }) },
+        )
+    }
+    fun countOf(row: FilterRow, key: String) = counts[row]?.get(key) ?: 0
+
     val filteredTracks = remember(subTracks, selectedCross, selectedSecondary, selectedEnergy, selectedFamiliarity, lib) {
-        subTracks.filter { t ->
-            (selectedCross == null || matches(t, crossFilterKind, selectedCross!!)) &&
-                (selectedSecondary == null || matches(t, secondaryKind, selectedSecondary!!)) &&
-                (selectedEnergy == null || fold(t.energy) == selectedEnergy) &&
-                (selectedFamiliarity == null || fold(t.familiarity) == selectedFamiliarity)
-        }
+        subTracks.filter { passes(it, except = null) }
     }
     val filteredAlbums = remember(filteredTracks, lib) {
         filteredTracks.mapNotNull(lib::albumOf).distinct()
@@ -471,19 +505,20 @@ private fun FilteredGroupPage(
         }.sortedBy { SortKey.of(it.name) }
     }
 
-    val isFiltered = selectedSubId != null || selectedCross != null || selectedSecondary != null ||
-        selectedEnergy != null || selectedFamiliarity != null
+    val noCrossFilters = selectedCross.isEmpty() && selectedSecondary.isEmpty() &&
+        selectedEnergy.isEmpty() && selectedFamiliarity.isEmpty()
+    val isFiltered = selectedSubId != null || !noCrossFilters
     val activeMediaId = if (!isFiltered) baseMediaId
-    else if (selectedCross == null && selectedSecondary == null && selectedEnergy == null && selectedFamiliarity == null && selectedSubId != null)
+    else if (noCrossFilters && selectedSubId != null)
         BrowseTree.GENRE + selectedSubId
     else null
 
     val clearFilters = {
         selectedSubId = null
-        selectedCross = null
-        selectedSecondary = null
-        selectedEnergy = null
-        selectedFamiliarity = null
+        selectedCross = emptySet()
+        selectedSecondary = emptySet()
+        selectedEnergy = emptySet()
+        selectedFamiliarity = emptySet()
     }
 
     val header: @Composable (horizontalPad: Dp) -> Unit = { horizontalPad ->
@@ -501,7 +536,7 @@ private fun FilteredGroupPage(
                     item(key = "sub-all") {
                         FilterChip(
                             selected = selectedSubId == null,
-                            onClick = { selectedSubId = null; selectedCross = null },
+                            onClick = { selectedSubId = null; selectedCross = emptySet() },
                             label = { Text("All (${baseTracks.size})") },
                         )
                     }
@@ -510,7 +545,7 @@ private fun FilteredGroupPage(
                             selected = selectedSubId == sub.id,
                             onClick = {
                                 selectedSubId = if (selectedSubId == sub.id) null else sub.id
-                                selectedCross = null
+                                selectedCross = emptySet()
                             },
                             label = { Text("${sub.name} (${sub.tracks.size})") },
                         )
@@ -524,9 +559,11 @@ private fun FilteredGroupPage(
                 ) {
                     items(secondaryOptions, key = { "sec-${it.key}" }) { opt ->
                         FilterChip(
-                            selected = selectedSecondary == opt.key,
-                            onClick = { selectedSecondary = if (selectedSecondary == opt.key) null else opt.key },
-                            label = { Text("${opt.label} (${opt.count})") },
+                            selected = opt.key in selectedSecondary,
+                            onClick = { selectedSecondary = selectedSecondary.toggle(opt.key) },
+                            // Greyed out when it would add nothing to what the other rows leave.
+                            enabled = opt.key in selectedSecondary || countOf(FilterRow.SECONDARY, opt.key) > 0,
+                            label = { Text("${opt.label} (${countOf(FilterRow.SECONDARY, opt.key)})") },
                         )
                     }
                 }
@@ -538,9 +575,11 @@ private fun FilteredGroupPage(
                 ) {
                     items(crossOptions, key = { "x-${it.key}" }) { opt ->
                         FilterChip(
-                            selected = selectedCross == opt.key,
-                            onClick = { selectedCross = if (selectedCross == opt.key) null else opt.key },
-                            label = { Text("${opt.label} (${opt.count})") },
+                            selected = opt.key in selectedCross,
+                            onClick = { selectedCross = selectedCross.toggle(opt.key) },
+                            // Greyed out when it would add nothing to what the other rows leave.
+                            enabled = opt.key in selectedCross || countOf(FilterRow.CROSS, opt.key) > 0,
+                            label = { Text("${opt.label} (${countOf(FilterRow.CROSS, opt.key)})") },
                         )
                     }
                 }
@@ -553,18 +592,22 @@ private fun FilteredGroupPage(
                     if (energyOptions.size > 1) {
                         items(energyOptions, key = { "en-${it.key}" }) { opt ->
                             FilterChip(
-                                selected = selectedEnergy == opt.key,
-                                onClick = { selectedEnergy = if (selectedEnergy == opt.key) null else opt.key },
-                                label = { Text("${opt.label} energy (${opt.count})") },
+                                selected = opt.key in selectedEnergy,
+                                onClick = { selectedEnergy = selectedEnergy.toggle(opt.key) },
+                                // Greyed out when it would add nothing to what the other rows leave.
+                                enabled = opt.key in selectedEnergy || countOf(FilterRow.ENERGY, opt.key) > 0,
+                                label = { Text("${opt.label} energy (${countOf(FilterRow.ENERGY, opt.key)})") },
                             )
                         }
                     }
                     if (familiarityOptions.size > 1) {
                         items(familiarityOptions, key = { "fam-${it.key}" }) { opt ->
                             FilterChip(
-                                selected = selectedFamiliarity == opt.key,
-                                onClick = { selectedFamiliarity = if (selectedFamiliarity == opt.key) null else opt.key },
-                                label = { Text("${opt.label} (${opt.count})") },
+                                selected = opt.key in selectedFamiliarity,
+                                onClick = { selectedFamiliarity = selectedFamiliarity.toggle(opt.key) },
+                                // Greyed out when it would add nothing to what the other rows leave.
+                                enabled = opt.key in selectedFamiliarity || countOf(FilterRow.FAMILIARITY, opt.key) > 0,
+                                label = { Text("${opt.label} (${countOf(FilterRow.FAMILIARITY, opt.key)})") },
                             )
                         }
                     }
