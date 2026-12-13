@@ -110,7 +110,18 @@ export JAVA_HOME=/opt/android-studio/jbr
 ./gradlew dist    # both editions -> dist/LocalBeat-<v>.apk, LocalBeat-Connected-<v>.apk
 adb install -r dist/LocalBeat-<version>.apk
 aapt2 dump permissions <apk>   # the offline APK must never list INTERNET
+tools/publish-apk.sh   # Connected APK -> the server's admin page (onboarding download)
 ```
+
+- **Publish every Connected release to the server** with `tools/publish-apk.sh`
+  after `./gradlew dist`: new people download the app from the admin page
+  (`/etc/localbeat/LocalBeat-Connected.apk`), which otherwise falls behind (it
+  was still 0.9.24 at 0.9.37). SSH login in `local.properties`
+  (`localbeat.server.ssh=user@host`); asks for the sudo password; refuses an
+  APK without the tunnel library; checks the download afterwards. On Windows
+  it reruns itself in WSL (the SSH key is there). Local script rather than a
+  GitHub Action: the server is reachable from home only, and the signing key
+  and tunnel library stay off GitHub (decided 2026-12-13)
 
 - Android Studio at `/opt/android-studio`; SDK `~/Android/Sdk` (platforms
   35-37, build-tools 34-36). AGP 9.5 / Gradle 9.8 / compileSdk 37 (Compose
