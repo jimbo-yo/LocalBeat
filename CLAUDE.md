@@ -181,6 +181,15 @@ Opus on demand); keep its CLAUDE.md and the design note in step. Decided: two
 editions from the same code. The normal one stays offline; a "Connected"
 edition adds the network and a "Use remote server" checkbox.
 
+- **Dead spots on mobile data** (user, 2026-12-13: a minute without coverage
+  in town is the benchmark for unbroken music): `playback/StreamAhead.kt`.
+  The player reads 10 minutes ahead (Media3's default was 50 s), and every
+  server stream it reads goes into a 256 MB disk cache keyed by server + song
+  + format (not the URL: its login salt changes). A song on the phone whole
+  plays while the server is out of reach (also on mobile data with that
+  turned off) and seeks (replaces the old `fetchWhole`, which downloaded the
+  song only to throw it away). Reconnecting: `STEADY_MS` 8 s (was 2 min),
+  asked every 5 s while out of reach (was 15 s)
 - **Catalogue refresh** (0.9.6, 2026-11-17): fetched at process start, on
   settings changes, with Refresh (Settings → Music server) and "Rescan
   library", and on coming back on screen when older than 5 min
