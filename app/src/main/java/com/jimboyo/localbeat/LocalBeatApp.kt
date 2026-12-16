@@ -1,6 +1,7 @@
 package com.jimboyo.localbeat
 
 import android.app.Application
+import com.jimboyo.localbeat.ambient.AmbientController
 import com.jimboyo.localbeat.art.ArtStore
 import com.jimboyo.localbeat.audio.EqualizerStore
 import com.jimboyo.localbeat.library.LibraryRepository
@@ -28,6 +29,8 @@ class LocalBeatApp : Application() {
         private set
     lateinit var equalizer: EqualizerStore
         private set
+    lateinit var ambient: AmbientController
+        private set
     /** The user's music server; null in the offline edition. */
     val server: MusicServer? by lazy { Edition.musicServer(this) }
 
@@ -47,6 +50,7 @@ class LocalBeatApp : Application() {
         playlists = PlaylistStore(this)
         settings = Settings(this)
         equalizer = EqualizerStore(this)
+        ambient = AmbientController(this)
 
         // When the music server is enabled, it is the sole library source (ADR-0002).
         server?.let { s ->

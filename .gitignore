@@ -22,6 +22,8 @@ CLAUDE.local.md
 # Kotlin compiler caches
 .kotlin/
 
-# Rust JNI build artifacts (built by tunnel-jni/build-android.ps1)
+# Rust JNI build artifacts (built by tunnel-jni/build-android.ps1 and LocalBeatStudio/tools/build-android-ambient.ps1)
 tunnel-jni/target/
 app/src/connected/jniLibs/
+app/src/main/jniLibs/
+*.sf2

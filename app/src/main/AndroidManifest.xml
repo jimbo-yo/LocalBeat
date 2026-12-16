@@ -61,6 +61,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".ambient.AmbientService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Lets a Bluetooth / headset play button start LocalBeat and resume the saved queue. -->
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"

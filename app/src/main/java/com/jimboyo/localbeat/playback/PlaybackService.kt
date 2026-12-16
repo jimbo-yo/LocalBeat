@@ -148,6 +148,7 @@ class PlaybackService : MediaLibraryService() {
                 ) saveQueue()
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
                     app.server?.setInUse("playing", player.playWhenReady)
+                    if (player.playWhenReady) app.ambient.deactivate()
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     saveTicker?.cancel()
@@ -170,6 +171,7 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         app.library.start()
+        app.ambient.onWillPlay = { scope.launch { if (player.playWhenReady) player.pause() } }
         scope.launch { restoreQueue() }
 
         // The "On this phone" button follows the switch, wherever it's flipped.
@@ -299,6 +301,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        app.ambient.onWillPlay = null
         app.server?.setInUse("playing", false)
         saveQueue(sync = true)
         scope.cancel()
