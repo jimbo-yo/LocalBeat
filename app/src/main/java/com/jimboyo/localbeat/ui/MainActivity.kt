@@ -77,10 +77,23 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importPlaylist(uri)
     }
 
+    private val pickSoundFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { app.ambient.importSoundFont(uri) }
+                res.onSuccess { msg -> ui.toast(msg) }
+                    .onFailure { err -> ui.toast(err.message ?: "Couldn't import SoundFont") }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ui.importPlaylist = {
             pickPlaylist.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/octet-stream", "text/plain"))
+        }
+        ui.importSoundFont = {
+            pickSoundFont.launch(arrayOf("*/*"))
         }
         ui.sharePlaylist = ::share
         hasPermission = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -159,6 +172,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ui.importPlaylist = {}
+        ui.importSoundFont = {}
         ui.sharePlaylist = {}
         ui.savedStates = null
         super.onDestroy()

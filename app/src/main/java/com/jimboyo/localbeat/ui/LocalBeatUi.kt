@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GraphicEq
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -109,6 +111,7 @@ import com.jimboyo.localbeat.server.OfflineState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 sealed interface Screen {
     data class AlbumPage(val id: String) : Screen
@@ -129,11 +132,12 @@ sealed interface Screen {
     data object KeptStorage : Screen
 }
 
-/** The bottom navigation bar's 4 destinations. */
+/** The bottom navigation bar's destinations. */
 enum class Dest(val label: String, val icon: ImageVector) {
     EXPLORE("Explore", Icons.Default.Explore),
     LIBRARY("Library", Icons.Default.LibraryMusic),
     PLAYLISTS("Playlists", Icons.AutoMirrored.Filled.QueueMusic),
+    BACKGROUND("Background", Icons.Default.Waves),
     SEARCH("Search", Icons.Default.Search),
 }
 
@@ -149,6 +153,7 @@ class Ui(
     val app: LocalBeatApp,
     val player: PlayerConnection,
     var importPlaylist: () -> Unit = {},
+    var importSoundFont: () -> Unit = {},
     var sharePlaylist: (Playlist) -> Unit = {},
 ) {
     /** Per-tab back stacks so switching bottom tabs preserves where you were. */
@@ -327,6 +332,7 @@ fun LocalBeatUi(
                                     top == Screen.ServerSettings -> ServerSettingsScreen(ui, all)
                                     top == Screen.Equalizer -> EqualizerScreen(ui)
                                     top == Screen.KeptStorage -> KeptStorageScreen(ui, all)
+                                    top == null && ui.dest == Dest.BACKGROUND -> AmbientScreen(ui)
                                     !hasPermission && !serverEnabled -> if (permissionDeniedPermanently) {
                                         Message("LocalBeat needs music access in Android Settings to read your files.", "Open settings", onOpenSettings)
                                     } else {
@@ -360,6 +366,7 @@ fun LocalBeatUi(
                                             LibraryTab.SONGS -> SongList(ui, lib)
                                         }
                                         Dest.PLAYLISTS -> PlaylistList(ui, lib)
+                                        Dest.BACKGROUND -> AmbientScreen(ui)
                                         Dest.SEARCH -> SearchScreen(ui, lib)
                                     }
                                 }
@@ -547,8 +554,10 @@ private fun LoadingMessage(text: String) {
 @Composable
 private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
     val p = ui.player
+    val ambient by ui.app.ambient.state.collectAsStateWithLifecycle()
     val track = p.currentTrackId?.let(lib::track)
     val album = track?.let(lib::albumOf)
+    val showAmbientStrip = !expanded && ambient.active && !p.isPlaying
     val density = LocalDensity.current
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     Surface(
@@ -582,7 +591,50 @@ private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
             label = "topControls",
         ) { isExpanded ->
-            if (!isExpanded) Column {
+            if (!isExpanded && showAmbientStrip) Column {
+                val st = ambient.status
+                Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).minimumInteractiveComponentSize().clickable(
+                            onClickLabel = "Open Background music",
+                        ) {
+                            ui.clearStack()
+                            ui.dest = Dest.BACKGROUND
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Waves,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
+                            Text("Background · ${ambient.genre.label}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${st.intensityLabel} · ${st.keyName} · ${st.bpm.roundToInt()} BPM",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    PlayPauseButton(ambient.playing, ui.app.ambient::togglePlay, size = 48.dp, iconSize = 28.dp)
+                    IconButton(onClick = ui.app.ambient::nextVariation) { Icon(Icons.Default.SkipNext, "New variation", Modifier.size(26.dp)) }
+                    IconButton(onClick = ui.app.ambient::stop) { Icon(Icons.Default.Close, "Stop background", Modifier.size(22.dp)) }
+                }
+                ThinProgress(ambient.intensity)
+            } else if (!isExpanded) Column {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier.weight(1f).minimumInteractiveComponentSize().clickable(
