@@ -344,7 +344,7 @@ suggests, the library confirms), and filtered `list_songs`.
 | **Play history**: counts, last played, skips | The phone, or the server's `stream` log | "Something I haven't heard in a while". Subsonic has `scrobble` for this |
 | Tempo, energy, mood | Measured by Studio from the FLAC (e.g. Essentia, offline) | Written as tags; everyone reads them |
 | MusicBrainz community tags ("road trip") | MusicBrainz, by our IDs | Patchy |
-| Lyrics | LRCLIB, by Studio | `.lrc` or a LYRICS tag; personal use only |
+| Lyrics | LRCLIB, by Studio | A `LYRICS` tag (LRC or plain), FLAC only; personal use only (LocalBeatStudio ADR-0002) |
 
 Rule: **Studio fetches or measures and writes tags or files; the server and
 the phone only read them.**
