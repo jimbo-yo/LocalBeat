@@ -22,8 +22,8 @@ android {
         // Personal app for a Pixel 9; 33 is the first release with READ_MEDIA_AUDIO.
         minSdk = 33
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.9.39"
+        versionCode = 49
+        versionName = "0.9.40"
     }
 
     signingConfigs {
