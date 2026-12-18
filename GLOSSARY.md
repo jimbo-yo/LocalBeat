@@ -69,6 +69,16 @@ _Avoid_: Up Next
 **Player**:
 The transport controls and the playing song. At the top of the screen on the phone; a bottom bar in Studio.
 
+**Lyrics**:
+The words of a song, kept in its file (`LYRICS` tag), found on LRCLIB by Studio ("Find lyrics"). LocalBeatStudio ADR-0002.
+
+**Synced lyrics**:
+Lyrics with a time for each line, so the line being sung is highlighted as the song plays.
+_Avoid_: Timed lyrics, Karaoke
+
+**Instrumental**:
+A song with no words (as LRCLIB marks it); no lyrics are looked for again.
+
 ## Where music is
 
 **Music server**:
