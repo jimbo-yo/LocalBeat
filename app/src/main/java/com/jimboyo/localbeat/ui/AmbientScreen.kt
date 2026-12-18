@@ -34,10 +34,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,9 +57,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jimboyo.localbeat.ambient.AmbientGenre
 import com.jimboyo.localbeat.ambient.AmbientInstrument
 import com.jimboyo.localbeat.ambient.AmbientRoute
+import com.jimboyo.localbeat.ambient.AmbientSoundLayer
+import com.jimboyo.localbeat.ambient.AmbientSoundscapePreset
 import com.jimboyo.localbeat.ambient.AmbientState
 import com.jimboyo.localbeat.ambient.SoundFontInfo
 import com.jimboyo.localbeat.ambient.formatPresetLabel
+import com.jimboyo.localbeat.server.ServerSoundFontPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -68,10 +73,13 @@ import kotlin.math.roundToInt
 fun AmbientScreen(ui: Ui) {
     val ctrl = ui.app.ambient
     val state by ctrl.state.collectAsStateWithLifecycle()
+    val serverSettings = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value
+    val serverEnabled = serverSettings?.enabled == true
     var pendingRemove by remember { mutableStateOf<SoundFontInfo?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { ctrl.ensureInitialized() }
+        if (serverEnabled) ctrl.refreshServerSoundFonts()
     }
     LaunchedEffect(state.soundFonts) {
         val current = pendingRemove ?: return@LaunchedEffect
@@ -129,24 +137,66 @@ fun AmbientScreen(ui: Ui) {
             )
         }
 
-        item {
-            SectionTitle("SoundFonts & instrument mix (${state.genre.label})")
-            Spacer(Modifier.height(6.dp))
-            SoundFontCard(
-                state = state,
-                pendingRemove = pendingRemove,
-                onRequestRemove = { pendingRemove = it },
-                onCancelRemove = { pendingRemove = null },
-                onConfirmRemove = { sf ->
-                    pendingRemove = null
-                    ctrl.removeSoundFont(sf.fileName)
-                },
-                onImport = ui.importSoundFont,
-                onSelectDefault = ctrl::selectDefaultSoundFont,
-                onSetRoute = ctrl::setInstrumentRoute,
-                onSetPreset = ctrl::setInstrumentPreset,
-                onResetMix = { ctrl.resetMix(state.genre) },
-            )
+        if (state.genre == AmbientGenre.NATURE) {
+            item {
+                SectionTitle("Soundscapes & noise mixer")
+                Spacer(Modifier.height(6.dp))
+                NatureMixerCard(
+                    layers = state.natureLayers,
+                    onApplyPreset = ctrl::applySoundscapePreset,
+                    onLayerChange = { layer, level -> ctrl.setSoundLayer(layer, level, persist = false) },
+                    onLayerToggle = { layer, level -> ctrl.setSoundLayer(layer, level, persist = true) },
+                    onSave = ctrl::saveNatureSettings,
+                    onReset = { ctrl.applySoundscapePreset(AmbientSoundscapePreset.OCEAN_WAVES) },
+                    onClear = ctrl::clearSoundscape,
+                )
+            }
+        } else {
+            item {
+                SectionTitle("SoundFonts & instrument mix (${state.genre.label})")
+                Spacer(Modifier.height(6.dp))
+                SoundFontCard(
+                    state = state,
+                    serverEnabled = serverEnabled,
+                    pendingRemove = pendingRemove,
+                    onRequestRemove = { pendingRemove = it },
+                    onCancelRemove = { pendingRemove = null },
+                    onConfirmRemove = { sf ->
+                        pendingRemove = null
+                        ctrl.removeSoundFont(sf.fileName)
+                    },
+                    onImport = ui.importSoundFont,
+                    onSelectDefault = ctrl::selectDefaultSoundFont,
+                    onSetRoute = ctrl::setInstrumentRoute,
+                    onSetPreset = ctrl::setInstrumentPreset,
+                    onResetMix = { ctrl.resetMix(state.genre) },
+                    onSyncServer = { ctrl.syncWithServer(pullMix = true) },
+                    onPushMix = ctrl::pushMixToServer,
+                    onPullMix = { ctrl.syncWithServer(pullMix = true) },
+                    onDownloadPack = ctrl::downloadServerPack,
+                    onToggleAutoSync = ctrl::setAutoSyncWifi,
+                )
+            }
+
+            item {
+                SectionTitle("Nature & Noise backdrop (optional)")
+                Spacer(Modifier.height(6.dp))
+                NatureBackdropCard(
+                    backdropLevel = state.backdropLevel,
+                    layers = state.natureLayers,
+                    onBackdropChange = { ctrl.setBackdropLevel(it, persist = false) },
+                    onBackdropSet = { ctrl.setBackdropLevel(it, persist = true) },
+                    onApplyPreset = { preset ->
+                        val wasOff = state.backdropLevel <= 0.005f
+                        ctrl.applySoundscapePreset(preset)
+                        if (wasOff) {
+                            ctrl.setBackdropLevel(0.35f, persist = true)
+                        }
+                    },
+                    onSave = ctrl::saveNatureSettings,
+                    onOpenFullMixer = { ctrl.setGenre(AmbientGenre.NATURE) },
+                )
+            }
         }
     }
 }
@@ -214,7 +264,7 @@ private fun HeroCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${st.section} · ${st.keyName} · ${st.bpm.roundToInt()} BPM",
+                        st.subtitle(showSection = true),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -292,13 +342,23 @@ private fun IntensityCard(
     intensityLabel: String,
     onChange: (Float) -> Unit,
 ) {
-    val presets = listOf(
-        "Ambient" to 0.15f,
-        "Calm" to 0.35f,
-        "Steady" to 0.55f,
-        "Driving" to 0.75f,
-        "Energized" to 0.92f,
-    )
+    val presets = if (genre == AmbientGenre.NATURE) {
+        listOf(
+            "Soft" to 0.15f,
+            "Calm" to 0.35f,
+            "Natural" to 0.55f,
+            "Lively" to 0.75f,
+            "Full" to 0.92f,
+        )
+    } else {
+        listOf(
+            "Ambient" to 0.15f,
+            "Calm" to 0.35f,
+            "Steady" to 0.55f,
+            "Driving" to 0.75f,
+            "Energized" to 0.92f,
+        )
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
@@ -345,6 +405,7 @@ private fun IntensityCard(
 @Composable
 private fun SoundFontCard(
     state: AmbientState,
+    serverEnabled: Boolean,
     pendingRemove: SoundFontInfo?,
     onRequestRemove: (SoundFontInfo) -> Unit,
     onCancelRemove: () -> Unit,
@@ -354,6 +415,11 @@ private fun SoundFontCard(
     onSetRoute: (AmbientInstrument, AmbientRoute) -> Unit,
     onSetPreset: (AmbientInstrument, Pair<Int, Int>?) -> Unit,
     onResetMix: () -> Unit,
+    onSyncServer: () -> Unit,
+    onPushMix: () -> Unit,
+    onPullMix: () -> Unit,
+    onDownloadPack: (String) -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -436,6 +502,17 @@ private fun SoundFontCard(
                         }
                     }
                 }
+            }
+
+            if (serverEnabled) {
+                ServerSyncBlock(
+                    state = state,
+                    onSyncServer = onSyncServer,
+                    onPushMix = onPushMix,
+                    onPullMix = onPullMix,
+                    onDownloadPack = onDownloadPack,
+                    onToggleAutoSync = onToggleAutoSync,
+                )
             }
 
             val genreInsts = state.genre.instruments
@@ -686,6 +763,321 @@ private fun SelectorButton(
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerSyncBlock(
+    state: AmbientState,
+    onSyncServer: () -> Unit,
+    onPushMix: () -> Unit,
+    onPullMix: () -> Unit,
+    onDownloadPack: (String) -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+) {
+    val busy = state.syncing || state.downloadingPack != null
+    Spacer(Modifier.height(14.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text("Auto-sync on Wi-Fi", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                "Download shared packs & Studio mixes on unmetered Wi-Fi.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = state.autoSyncWifi, onCheckedChange = onToggleAutoSync)
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedButton(onClick = onSyncServer, enabled = !busy) {
+            Text(if (state.syncing) "Syncing…" else "Sync now")
+        }
+        OutlinedButton(onClick = onPushMix, enabled = !busy) { Text("Push mix") }
+        OutlinedButton(onClick = onPullMix, enabled = !busy) { Text("Pull mix") }
+    }
+    if (state.downloadingPack != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Downloading ${state.downloadingPack}…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        LinearProgressIndicator(
+            progress = { state.downloadProgress },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    val localNames = state.soundFonts.map { it.fileName }.toSet()
+    val missing: List<ServerSoundFontPack> = state.serverPacks.filter { it.name !in localNames }
+    if (missing.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Available on server",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (pack in missing) {
+                val mb = String.format(Locale.US, "%.1f MB", pack.size / (1024.0 * 1024.0))
+                val label = "${pack.name.removeSuffix(".sf2").removeSuffix(".SF2")} ($mb)"
+                OutlinedButton(
+                    onClick = { onDownloadPack(pack.name) },
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(label)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NatureMixerCard(
+    layers: Map<String, Float>,
+    onApplyPreset: (AmbientSoundscapePreset) -> Unit,
+    onLayerChange: (AmbientSoundLayer, Float) -> Unit,
+    onLayerToggle: (AmbientSoundLayer, Float) -> Unit,
+    onSave: () -> Unit,
+    onReset: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val summary = AmbientSoundscapePreset.describeMix(layers)
+    val activePreset = AmbientSoundscapePreset.matchingPreset(layers)
+    val anyActive = layers.values.any { it > 0.005f }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Active: $summary",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = onClear, enabled = anyActive) {
+                    Text("Clear")
+                }
+                OutlinedButton(
+                    onClick = onReset,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("Reset")
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Presets",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (preset in AmbientSoundscapePreset.entries) {
+                    FilterChip(
+                        selected = activePreset == preset,
+                        onClick = { onApplyPreset(preset) },
+                        label = { Text(preset.label) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Nature sounds",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (layer in AmbientSoundLayer.NATURE) {
+                    NatureLayerRow(
+                        layer = layer,
+                        level = (layers[layer.key] ?: 0f).coerceIn(0f, 1f),
+                        onChange = { onLayerChange(layer, it) },
+                        onToggle = { onLayerToggle(layer, it) },
+                        onSave = onSave,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Colored noise",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (layer in AmbientSoundLayer.NOISE) {
+                    NatureLayerRow(
+                        layer = layer,
+                        level = (layers[layer.key] ?: 0f).coerceIn(0f, 1f),
+                        onChange = { onLayerChange(layer, it) },
+                        onToggle = { onLayerToggle(layer, it) },
+                        onSave = onSave,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Blend multiple layers freely — Intensity shapes brightness, storm activity, and wind energy.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NatureLayerRow(
+    layer: AmbientSoundLayer,
+    level: Float,
+    onChange: (Float) -> Unit,
+    onToggle: (Float) -> Unit,
+    onSave: () -> Unit,
+) {
+    val active = level > 0.005f
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            FilterChip(
+                selected = active,
+                onClick = { onToggle(if (active) 0f else 0.75f) },
+                label = { Text(layer.label) },
+            )
+            Text(
+                if (active) "${(level * 100f).roundToInt()}%" else "Off",
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            layer.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = level,
+            onValueChange = onChange,
+            onValueChangeFinished = onSave,
+            valueRange = 0f..1f,
+        )
+    }
+}
+
+@Composable
+private fun NatureBackdropCard(
+    backdropLevel: Float,
+    layers: Map<String, Float>,
+    onBackdropChange: (Float) -> Unit,
+    onBackdropSet: (Float) -> Unit,
+    onApplyPreset: (AmbientSoundscapePreset) -> Unit,
+    onSave: () -> Unit,
+    onOpenFullMixer: () -> Unit,
+) {
+    val backdropPresets = remember {
+        listOf(
+            AmbientSoundscapePreset.OCEAN_WAVES,
+            AmbientSoundscapePreset.STEADY_RAIN,
+            AmbientSoundscapePreset.RAIN_ON_ROOF,
+            AmbientSoundscapePreset.INDOOR_STORM,
+            AmbientSoundscapePreset.TIN_ROOF_RAIN,
+            AmbientSoundscapePreset.THUNDERSTORM,
+            AmbientSoundscapePreset.FOREST_BREEZE,
+            AmbientSoundscapePreset.MOUNTAIN_STREAM,
+            AmbientSoundscapePreset.COZY_FIREPLACE,
+            AmbientSoundscapePreset.PINK_NOISE,
+            AmbientSoundscapePreset.BROWN_NOISE,
+            AmbientSoundscapePreset.WHITE_NOISE,
+        )
+    }
+    val active = backdropLevel > 0.005f
+    val summary = AmbientSoundscapePreset.describeMix(layers)
+    val activePreset = AmbientSoundscapePreset.matchingPreset(layers)
+    val statusText = if (active) {
+        "$summary · ${(backdropLevel * 100f).roundToInt()}%"
+    } else {
+        "Off"
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onOpenFullMixer,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("Full mixer")
+                }
+            }
+            Slider(
+                value = backdropLevel.coerceIn(0f, 1f),
+                onValueChange = onBackdropChange,
+                onValueChangeFinished = onSave,
+                valueRange = 0f..1f,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = !active,
+                    onClick = { onBackdropSet(0f) },
+                    label = { Text("Off") },
+                )
+                for (preset in backdropPresets) {
+                    FilterChip(
+                        selected = active && activePreset == preset,
+                        onClick = { onApplyPreset(preset) },
+                        label = { Text(preset.label) },
+                    )
+                }
             }
         }
     }

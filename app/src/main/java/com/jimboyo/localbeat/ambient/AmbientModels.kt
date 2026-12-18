@@ -1,8 +1,11 @@
 package com.jimboyo.localbeat.ambient
 
+import com.jimboyo.localbeat.server.ServerSoundFontPack
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class AmbientInstrument(
     val key: String,
@@ -56,6 +59,12 @@ enum class AmbientGenre(
         "Electronic",
         "Warm pads, arpeggios & groove · Pure DSP synthesis",
         emptyList(),
+    ),
+    NATURE(
+        4,
+        "Nature & Noise",
+        "White, pink & brown noise, ocean waves, rain, wind, stream & fireplace",
+        emptyList(),
     );
 
     fun intensityHint(intensity: Float): String {
@@ -81,11 +90,158 @@ enum class AmbientGenre(
                 i < 0.65f -> "Soft downtempo groove, gentle sidechain pads & delayed pluck arpeggios"
                 else -> "Driving melodic four-on-the-floor pulse, bright resonant sweeps & crisp hats"
             }
+            NATURE -> when {
+                i < 0.30f -> "Hushed & distant · Mellow warmth with gentle air and soft horizons"
+                i < 0.68f -> "Natural acoustic balance · Rolling surf, steady rainfall & organic detail"
+                else -> "Rich & lively atmosphere · Brisk wind, vivid crests, crackles & deep storm presence"
+            }
         }
     }
 
     companion object {
         fun fromId(id: Int): AmbientGenre = entries.firstOrNull { it.id == id } ?: CLASSICAL
+    }
+}
+
+enum class AmbientSoundLayer(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val description: String,
+    val isNoise: Boolean,
+) {
+    OCEAN(
+        "ocean",
+        "Ocean Waves",
+        "Ocean",
+        "Rolling surf swells, crests, and receding shoreline foam",
+        isNoise = false,
+    ),
+    RAIN(
+        "rain",
+        "Outdoor Rain",
+        "Rain",
+        "Open-air rainfall with crisp foreground droplet splashes",
+        isNoise = false,
+    ),
+    ROOF_RAIN(
+        "roof_rain",
+        "Roof & Window Rain",
+        "Roof Rain",
+        "Cozy indoor rain with glass windowpane taps, shingled roof knocks & eaves drips",
+        isNoise = false,
+    ),
+    TIN_ROOF_RAIN(
+        "tin_roof_rain",
+        "Tin Roof Rain",
+        "Tin Roof",
+        "Rhythmic raindrop patter drumming on a resonant metal porch roof",
+        isNoise = false,
+    ),
+    THUNDER(
+        "thunder",
+        "Distant Thunder",
+        "Thunder",
+        "Rolling storm booms, branched sky cracks, and staggered horizon echoes",
+        isNoise = false,
+    ),
+    WIND(
+        "wind",
+        "Forest Wind",
+        "Wind",
+        "Sweeping gusts through canopy foliage without harsh whistling",
+        isNoise = false,
+    ),
+    STREAM(
+        "stream",
+        "Mountain Stream",
+        "Stream",
+        "Flowing creek water with subtle natural bubbles",
+        isNoise = false,
+    ),
+    FIREPLACE(
+        "fireplace",
+        "Fireplace",
+        "Fireplace",
+        "Warm hearth flame roar with crisp ember crackles",
+        isNoise = false,
+    ),
+    WHITE_NOISE(
+        "white_noise",
+        "White Noise",
+        "White",
+        "Flat-spectrum noise for crisp acoustic masking",
+        isNoise = true,
+    ),
+    PINK_NOISE(
+        "pink_noise",
+        "Pink Noise",
+        "Pink",
+        "Natural -3 dB/octave balanced noise (warm & even)",
+        isNoise = true,
+    ),
+    BROWN_NOISE(
+        "brown_noise",
+        "Brown Noise",
+        "Brown",
+        "Deep -6 dB/octave low-frequency rumble",
+        isNoise = true,
+    );
+
+    companion object {
+        val NATURE: List<AmbientSoundLayer> = entries.filter { !it.isNoise }
+        val NOISE: List<AmbientSoundLayer> = entries.filter { it.isNoise }
+        fun fromKey(key: String): AmbientSoundLayer? = entries.firstOrNull { it.key == key }
+    }
+}
+
+enum class AmbientSoundscapePreset(
+    val key: String,
+    val label: String,
+    val levels: Map<String, Float>,
+) {
+    OCEAN_WAVES("ocean_waves", "Ocean Waves", mapOf("ocean" to 1.0f, "wind" to 0.16f)),
+    STEADY_RAIN("steady_rain", "Steady Rain", mapOf("rain" to 1.0f, "wind" to 0.14f)),
+    RAIN_ON_ROOF("rain_on_roof", "Rain on Roof", mapOf("roof_rain" to 1.0f, "wind" to 0.14f)),
+    INDOOR_STORM("indoor_storm", "Indoor Storm", mapOf("roof_rain" to 0.90f, "thunder" to 0.95f, "wind" to 0.22f)),
+    TIN_ROOF_RAIN("tin_roof_rain", "Tin Roof Rain", mapOf("tin_roof_rain" to 1.0f, "thunder" to 0.30f, "wind" to 0.12f)),
+    THUNDERSTORM("thunderstorm", "Thunderstorm", mapOf("rain" to 0.85f, "thunder" to 0.85f, "wind" to 0.30f)),
+    FOREST_BREEZE("forest_breeze", "Forest Breeze", mapOf("wind" to 0.90f, "stream" to 0.32f)),
+    MOUNTAIN_STREAM("mountain_stream", "Mountain Stream", mapOf("stream" to 1.0f, "wind" to 0.18f)),
+    COZY_FIREPLACE("cozy_fireplace", "Cozy Fireplace", mapOf("fireplace" to 1.0f, "wind" to 0.10f)),
+    RAIN_AND_FIREPLACE("rain_and_fireplace", "Rain & Fire", mapOf("roof_rain" to 0.72f, "fireplace" to 0.78f, "thunder" to 0.28f)),
+    WHITE_NOISE("white_noise", "White Noise", mapOf("white_noise" to 1.0f)),
+    PINK_NOISE("pink_noise", "Pink Noise", mapOf("pink_noise" to 1.0f)),
+    BROWN_NOISE("brown_noise", "Brown Noise", mapOf("brown_noise" to 1.0f));
+
+    companion object {
+        fun fromKey(key: String): AmbientSoundscapePreset? = entries.firstOrNull { it.key == key }
+
+        fun matchingPreset(layers: Map<String, Float>): AmbientSoundscapePreset? =
+            entries.firstOrNull { preset ->
+                AmbientSoundLayer.entries.all { layer ->
+                    abs((layers[layer.key] ?: 0f) - (preset.levels[layer.key] ?: 0f)) <= 0.025f
+                }
+            }
+
+        fun describeMix(layers: Map<String, Float>): String {
+            matchingPreset(layers)?.let { return it.label }
+            val active = AmbientSoundLayer.entries
+                .mapNotNull { layer ->
+                    val v = layers[layer.key] ?: 0f
+                    if (v > 0.015f) layer to v else null
+                }
+                .sortedWith(
+                    compareByDescending<Pair<AmbientSoundLayer, Float>> { it.second }
+                        .thenBy { it.first.ordinal }
+                )
+            return when (active.size) {
+                0 -> "Silent"
+                1 -> active[0].first.label
+                2 -> "${active[0].first.shortLabel} + ${active[1].first.shortLabel}"
+                else -> "${active[0].first.shortLabel} + ${active[1].first.shortLabel} +${active.size - 2}"
+            }
+        }
     }
 }
 
@@ -153,6 +309,22 @@ data class AmbientStatus(
     val soundEngine: String = "Built-in Synth",
     val soundFontLoaded: String? = null,
     val usingSoundFont: Boolean = false,
+) {
+    fun subtitle(showSection: Boolean = false): String {
+        val lead = if (showSection) section else intensityLabel
+        return if (bpm > 0f) {
+            "$lead · $keyName · ${bpm.roundToInt()} BPM"
+        } else {
+            "$lead · $keyName"
+        }
+    }
+}
+
+data class SoundscapeSnapshot(
+    val preset: String?,
+    val summary: String,
+    val backdrop: Float,
+    val layers: Map<String, Float>,
 )
 
 data class AmbientState(
@@ -166,6 +338,13 @@ data class AmbientState(
     val defaultSoundFont: String? = null,
     val routes: Map<String, AmbientRoute> = emptyMap(),
     val presets: Map<String, Pair<Int, Int>> = emptyMap(),
+    val natureLayers: Map<String, Float> = AmbientSoundscapePreset.OCEAN_WAVES.levels,
+    val backdropLevel: Float = 0f,
+    val autoSyncWifi: Boolean = true,
+    val serverPacks: List<ServerSoundFontPack> = emptyList(),
+    val syncing: Boolean = false,
+    val downloadingPack: String? = null,
+    val downloadProgress: Float = 0f,
     val error: String? = null,
     val notice: String? = null,
 )
@@ -231,4 +410,30 @@ fun parseKeyResultJson(raw: String): Result<String> {
     } else {
         Result.failure(IllegalStateException(obj.optString("error", "SoundFont error")))
     }
+}
+
+fun parseSoundscapeJson(raw: String): SoundscapeSnapshot? {
+    if (raw.isBlank()) return null
+    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    if (obj.length() == 0) return null
+    val preset = if (obj.isNull("preset")) null else obj.optString("preset", "").ifBlank { null }
+    val summary = obj.optString("summary", "")
+    val backdrop = obj.optDouble("backdrop", 0.0).toFloat().coerceIn(0f, 1f)
+    val layersObj = obj.optJSONObject("layers")
+    val layers = buildMap {
+        if (layersObj != null) {
+            for (k in layersObj.keys()) {
+                val v = layersObj.optDouble(k, 0.0).toFloat()
+                if (v.isFinite()) {
+                    put(k, v.coerceIn(0f, 1f))
+                }
+            }
+        }
+    }
+    return SoundscapeSnapshot(
+        preset = preset,
+        summary = summary,
+        backdrop = backdrop,
+        layers = layers,
+    )
 }

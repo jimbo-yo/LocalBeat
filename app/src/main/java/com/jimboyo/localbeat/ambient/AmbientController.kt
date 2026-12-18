@@ -13,14 +13,19 @@ import android.net.Uri
 import android.os.Process
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
+import com.jimboyo.localbeat.server.MusicServer
+import com.jimboyo.localbeat.server.ServerAmbientMix
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -51,6 +56,12 @@ class AmbientController(private val appContext: Context) {
 
     @Volatile
     var onWillPlay: (() -> Unit)? = null
+
+    @Volatile
+    private var musicServer: MusicServer? = null
+    private val syncMutex = Mutex()
+    @Volatile
+    private var lastSyncedMixChanged: Long = 0L
 
     private val _state = MutableStateFlow(AmbientState(available = AmbientNative.isLoaded))
     val state: StateFlow<AmbientState> = _state.asStateFlow()
@@ -119,15 +130,52 @@ class AmbientController(private val appContext: Context) {
         val defaultSf = prefs.getString(KEY_DEFAULT_SF, null)?.takeIf { it.isNotBlank() }
         val routes = decodeRoutes(prefs.getString(KEY_ROUTES, null))
         val presets = decodePresets(prefs.getString(KEY_PRESETS, null))
+        val savedLayers = decodeNatureLayers(prefs.getString(KEY_NATURE_LAYERS, null))
+        val natureLayers = if (savedLayers.values.any { it > 0.005f }) {
+            savedLayers
+        } else {
+            AmbientSoundscapePreset.OCEAN_WAVES.levels
+        }
+        val backdropLevel = prefs.getFloat(KEY_BACKDROP_LEVEL, 0f).let {
+            if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
+        }
+        val autoSyncWifi = prefs.getBoolean(KEY_AUTO_SYNC_WIFI, true)
+        lastSyncedMixChanged = prefs.getLong(KEY_LAST_MIX_CHANGED, 0L)
         _state.update {
+            val baseStatus = it.status.copy(genre = genre, intensity = intensity)
+            val initStatus = if (genre == AmbientGenre.NATURE) {
+                baseStatus.copy(
+                    keyName = AmbientSoundscapePreset.describeMix(natureLayers),
+                    bpm = 0f,
+                    soundEngine = "Pure DSP · Nature & Noise",
+                )
+            } else {
+                baseStatus
+            }
             it.copy(
                 genre = genre,
                 intensity = intensity,
                 defaultSoundFont = defaultSf,
                 routes = routes,
                 presets = presets,
-                status = it.status.copy(genre = genre, intensity = intensity),
+                natureLayers = natureLayers,
+                backdropLevel = backdropLevel,
+                autoSyncWifi = autoSyncWifi,
+                status = initStatus,
             )
+        }
+    }
+
+    fun bindServer(server: MusicServer?) {
+        musicServer = server
+        server?.let { srv ->
+            scope.launch {
+                srv.connected.drop(1).collect { on ->
+                    if (on) {
+                        runWifiAutoSyncIfEnabled()
+                    }
+                }
+            }
         }
     }
 
@@ -209,10 +257,21 @@ class AmbientController(private val appContext: Context) {
         synchronized(handleLock) {
             if (nativeHandle == 0L) {
                 val s = _state.value
-                nativeHandle = AmbientNative.nativeCreate(s.genre.id, s.intensity)
+                val h = AmbientNative.nativeCreate(s.genre.id, s.intensity)
+                if (h != 0L) {
+                    applyNatureToNative(h, s.natureLayers, s.backdropLevel)
+                }
+                nativeHandle = h
             }
             return nativeHandle
         }
+    }
+
+    private fun applyNatureToNative(handle: Long, layers: Map<String, Float>, backdrop: Float) {
+        for (layer in AmbientSoundLayer.entries) {
+            AmbientNative.nativeSetSoundLayer(handle, layer.key, layers[layer.key] ?: 0f)
+        }
+        AmbientNative.nativeSetBackdropLevel(handle, backdrop)
     }
 
     private fun scanSoundFontsLocked(): List<SoundFontInfo> {
@@ -234,7 +293,19 @@ class AmbientController(private val appContext: Context) {
     }
 
     fun setGenre(genre: AmbientGenre) {
-        _state.update { it.copy(genre = genre, status = it.status.copy(genre = genre)) }
+        _state.update { s ->
+            val nextStatus = if (genre == AmbientGenre.NATURE) {
+                s.status.copy(
+                    genre = genre,
+                    keyName = AmbientSoundscapePreset.describeMix(s.natureLayers),
+                    bpm = 0f,
+                    soundEngine = "Pure DSP · Nature & Noise",
+                )
+            } else {
+                s.status.copy(genre = genre)
+            }
+            s.copy(genre = genre, status = nextStatus)
+        }
         prefs.edit().putInt(KEY_GENRE, genre.id).apply()
         val h = nativeHandle
         if (h != 0L) {
@@ -259,6 +330,86 @@ class AmbientController(private val appContext: Context) {
             AmbientNative.nativeNextVariation(h)
             refreshStatus(h)
         }
+    }
+
+    fun setSoundLayer(layer: AmbientSoundLayer, level: Float, persist: Boolean = true) {
+        val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
+        val nextLayers = _state.value.natureLayers.toMutableMap()
+        if (clamped > 0.005f) {
+            nextLayers[layer.key] = clamped
+        } else {
+            nextLayers.remove(layer.key)
+        }
+        val h = nativeHandle
+        if (h != 0L) {
+            AmbientNative.nativeSetSoundLayer(h, layer.key, clamped)
+        }
+        _state.update { s ->
+            val nextStatus = if (s.genre == AmbientGenre.NATURE) {
+                s.status.copy(keyName = AmbientSoundscapePreset.describeMix(nextLayers))
+            } else {
+                s.status
+            }
+            s.copy(natureLayers = nextLayers, status = nextStatus)
+        }
+        if (persist) {
+            saveNatureSettings()
+        }
+    }
+
+    fun applySoundscapePreset(preset: AmbientSoundscapePreset) {
+        val nextLayers = preset.levels
+        val h = nativeHandle
+        if (h != 0L) {
+            AmbientNative.nativeSetSoundscapePreset(h, preset.key)
+        }
+        _state.update { s ->
+            val nextStatus = if (s.genre == AmbientGenre.NATURE) {
+                s.status.copy(keyName = preset.label)
+            } else {
+                s.status
+            }
+            s.copy(natureLayers = nextLayers, status = nextStatus)
+        }
+        saveNatureSettings()
+    }
+
+    fun clearSoundscape() {
+        val h = nativeHandle
+        if (h != 0L) {
+            for (layer in AmbientSoundLayer.entries) {
+                AmbientNative.nativeSetSoundLayer(h, layer.key, 0f)
+            }
+        }
+        _state.update { s ->
+            val nextStatus = if (s.genre == AmbientGenre.NATURE) {
+                s.status.copy(keyName = "Silent")
+            } else {
+                s.status
+            }
+            s.copy(natureLayers = emptyMap(), status = nextStatus)
+        }
+        saveNatureSettings()
+    }
+
+    fun setBackdropLevel(level: Float, persist: Boolean = true) {
+        val clamped = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
+        val h = nativeHandle
+        if (h != 0L) {
+            AmbientNative.nativeSetBackdropLevel(h, clamped)
+        }
+        _state.update { it.copy(backdropLevel = clamped) }
+        if (persist) {
+            saveNatureSettings()
+        }
+    }
+
+    fun saveNatureSettings() {
+        val s = _state.value
+        prefs.edit()
+            .putString(KEY_NATURE_LAYERS, encodeNatureLayers(s.natureLayers))
+            .putFloat(KEY_BACKDROP_LEVEL, s.backdropLevel)
+            .apply()
     }
 
     fun selectDefaultSoundFont(fileName: String?) {
@@ -573,6 +724,261 @@ class AmbientController(private val appContext: Context) {
         _state.update { it.copy(notice = null) }
     }
 
+    fun setAutoSyncWifi(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SYNC_WIFI, enabled).apply()
+        _state.update { it.copy(autoSyncWifi = enabled) }
+        if (enabled) {
+            scope.launch { runWifiAutoSyncIfEnabled() }
+        }
+    }
+
+    fun refreshServerSoundFonts() {
+        val srv = musicServer ?: return
+        if (!srv.settings.value.enabled) return
+        scope.launch {
+            if (_state.value.autoSyncWifi && srv.isOnUnmeteredWifi()) {
+                runWifiAutoSyncIfEnabled()
+            } else {
+                val res = srv.fetchSoundFonts()
+                res.onSuccess { sf -> _state.update { it.copy(serverPacks = sf.packs) } }
+            }
+        }
+    }
+
+    fun downloadServerPack(name: String) {
+        val srv = musicServer ?: return
+        scope.launch {
+            syncMutex.withLock {
+                ensureInitialized()
+                val h = ensureHandle()
+                if (h == 0L) return@withLock
+                _state.update { it.copy(downloadingPack = name, downloadProgress = 0f, error = null) }
+                val dest = File(soundFontsDir, name)
+                val res = srv.downloadSoundFont(name, dest) { p ->
+                    _state.update { it.copy(downloadProgress = p) }
+                }
+                if (res.isFailure) {
+                    _state.update {
+                        it.copy(
+                            downloadingPack = null,
+                            downloadProgress = 0f,
+                            error = res.exceptionOrNull()?.message ?: "Download failed",
+                        )
+                    }
+                    return@withLock
+                }
+                val inspect = parseInspectJson(AmbientNative.nativeInspectSoundFontJson(dest.absolutePath))
+                if (inspect.isFailure) {
+                    dest.delete()
+                    _state.update {
+                        it.copy(
+                            downloadingPack = null,
+                            downloadProgress = 0f,
+                            error = "Downloaded file is not a valid SoundFont",
+                        )
+                    }
+                    return@withLock
+                }
+                AmbientNative.nativePreloadSoundFont(h, dest.absolutePath)
+                val discovered = synchronized(handleLock) { scanSoundFontsLocked() }
+                var nextDefault = _state.value.defaultSoundFont
+                if (nextDefault == null && inspect.getOrNull()?.isGm == true) {
+                    if (parseKeyResultJson(AmbientNative.nativeLoadSoundFont(h, dest.absolutePath)).isSuccess) {
+                        nextDefault = dest.name
+                        prefs.edit().putString(KEY_DEFAULT_SF, dest.name).apply()
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        soundFonts = discovered,
+                        defaultSoundFont = nextDefault,
+                        downloadingPack = null,
+                        downloadProgress = 0f,
+                        notice = "Downloaded ${dest.nameWithoutExtension}",
+                        status = parseStatusJson(AmbientNative.nativeStatusJson(h), it.genre, it.intensity),
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncWithServer(pullMix: Boolean = true) {
+        scope.launch { performServerSync(pullMix = pullMix, silentIfOffline = false, onlyIfMixNewer = false) }
+    }
+
+    fun pushMixToServer() {
+        val srv = musicServer ?: return
+        scope.launch {
+            ensureInitialized()
+            _state.update { it.copy(syncing = true, error = null) }
+            val mix = currentMixSnapshot()
+            val res = srv.saveAmbientMix(mix)
+            res.onSuccess { saved ->
+                lastSyncedMixChanged = saved.changed
+                prefs.edit().putLong(KEY_LAST_MIX_CHANGED, saved.changed).apply()
+                _state.update { it.copy(syncing = false, notice = "Saved mix to music server") }
+            }.onFailure { err ->
+                _state.update { it.copy(syncing = false, error = err.message ?: "Couldn't save mix") }
+            }
+        }
+    }
+
+    suspend fun runWifiAutoSyncIfEnabled() {
+        val srv = musicServer ?: return
+        if (!srv.settings.value.enabled || !srv.connected.value) return
+        if (!_state.value.autoSyncWifi || !srv.isOnUnmeteredWifi()) return
+        performServerSync(pullMix = true, silentIfOffline = true, onlyIfMixNewer = true)
+    }
+
+    private suspend fun performServerSync(pullMix: Boolean, silentIfOffline: Boolean, onlyIfMixNewer: Boolean) {
+        val srv = musicServer ?: return
+        if (!srv.settings.value.enabled) return
+        syncMutex.withLock {
+            ensureInitialized()
+            val h = ensureHandle()
+            if (h == 0L) return@withLock
+
+            _state.update { it.copy(syncing = true, error = if (silentIfOffline) it.error else null) }
+            val sfRes = srv.fetchSoundFonts()
+            if (sfRes.isFailure) {
+                val msg = sfRes.exceptionOrNull()?.message ?: "Couldn't reach server"
+                _state.update {
+                    it.copy(syncing = false, error = if (silentIfOffline) it.error else msg)
+                }
+                return@withLock
+            }
+            val sf = sfRes.getOrThrow()
+            _state.update { it.copy(serverPacks = sf.packs) }
+
+            var discovered = synchronized(handleLock) { scanSoundFontsLocked() }
+            var downloadedCount = 0
+            for (pack in sf.packs) {
+                if (discovered.none { it.fileName == pack.name }) {
+                    _state.update { it.copy(downloadingPack = pack.name, downloadProgress = 0f) }
+                    val dest = File(soundFontsDir, pack.name)
+                    val dlRes = srv.downloadSoundFont(pack.name, dest) { p ->
+                        _state.update { it.copy(downloadProgress = p) }
+                    }
+                    if (dlRes.isFailure) {
+                        _state.update {
+                            it.copy(
+                                syncing = false,
+                                downloadingPack = null,
+                                downloadProgress = 0f,
+                                error = if (silentIfOffline) it.error else (dlRes.exceptionOrNull()?.message ?: "Download failed"),
+                            )
+                        }
+                        return@withLock
+                    }
+                    if (parseInspectJson(AmbientNative.nativeInspectSoundFontJson(dest.absolutePath)).isSuccess) {
+                        AmbientNative.nativePreloadSoundFont(h, dest.absolutePath)
+                        downloadedCount++
+                    } else {
+                        dest.delete()
+                    }
+                }
+            }
+            if (downloadedCount > 0) {
+                discovered = synchronized(handleLock) { scanSoundFontsLocked() }
+            }
+
+            var appliedMix = false
+            val mix = sf.mix
+            if (pullMix && mix != null && (!onlyIfMixNewer || mix.changed > lastSyncedMixChanged || hasEmptyLocalMix())) {
+                applyServerMixLocked(h, mix, discovered)
+                lastSyncedMixChanged = mix.changed
+                prefs.edit().putLong(KEY_LAST_MIX_CHANGED, mix.changed).apply()
+                appliedMix = true
+            }
+
+            val note = when {
+                downloadedCount > 0 && appliedMix -> "Synced $downloadedCount SoundFont(s) + mix from server"
+                downloadedCount > 0 -> "Downloaded $downloadedCount SoundFont(s) from server"
+                appliedMix -> "Pulled SoundFont mix from server"
+                silentIfOffline -> _state.value.notice
+                else -> "SoundFonts up to date"
+            }
+            _state.update {
+                it.copy(
+                    soundFonts = discovered,
+                    syncing = false,
+                    downloadingPack = null,
+                    downloadProgress = 0f,
+                    notice = note,
+                    status = parseStatusJson(AmbientNative.nativeStatusJson(h), it.genre, it.intensity),
+                )
+            }
+        }
+    }
+
+    private fun hasEmptyLocalMix(): Boolean {
+        val s = _state.value
+        return s.defaultSoundFont == null && s.routes.isEmpty() && s.presets.isEmpty()
+    }
+
+    private fun currentMixSnapshot(): ServerAmbientMix {
+        val s = _state.value
+        return ServerAmbientMix(
+            defaultSoundFont = s.defaultSoundFont,
+            routes = s.routes.mapNotNull { (k, r) ->
+                when (r) {
+                    AmbientRoute.Default -> null
+                    AmbientRoute.Builtin -> k to "builtin"
+                    is AmbientRoute.SoundFont -> k to r.fileName
+                }
+            }.toMap(),
+            presets = s.presets,
+            changed = 0L,
+        )
+    }
+
+    private fun applyServerMixLocked(handle: Long, mix: ServerAmbientMix, discovered: List<SoundFontInfo>) {
+        AmbientNative.nativeClearSoundFont(handle)
+        val defFile = mix.defaultSoundFont?.let { name -> discovered.firstOrNull { it.fileName == name } }
+        var activeDefault: String? = null
+        if (defFile != null && parseKeyResultJson(AmbientNative.nativeLoadSoundFont(handle, defFile.file.absolutePath)).isSuccess) {
+            activeDefault = defFile.fileName
+            prefs.edit().putString(KEY_DEFAULT_SF, defFile.fileName).apply()
+        } else {
+            prefs.edit().remove(KEY_DEFAULT_SF).apply()
+        }
+        val activeIsGm = defFile?.catalog?.isGm == true
+        if (!activeIsGm) {
+            discovered.firstOrNull { it.catalog?.isGm == true }?.let { gm ->
+                AmbientNative.nativePreloadSoundFont(handle, gm.file.absolutePath)
+            }
+        }
+
+        val newRoutes = mutableMapOf<String, AmbientRoute>()
+        for ((k, v) in mix.routes) {
+            val inst = AmbientInstrument.fromKey(k) ?: continue
+            if (v == "builtin") {
+                AmbientNative.nativeSetInstrumentRoute(handle, inst.key, 1, "")
+                newRoutes[inst.key] = AmbientRoute.Builtin
+            } else {
+                val sf = discovered.firstOrNull { it.fileName == v } ?: continue
+                if (parseKeyResultJson(AmbientNative.nativePreloadSoundFont(handle, sf.file.absolutePath)).isSuccess) {
+                    AmbientNative.nativeSetInstrumentRoute(handle, inst.key, 2, sf.fileName)
+                    newRoutes[inst.key] = AmbientRoute.SoundFont(sf.fileName)
+                }
+            }
+        }
+        val newPresets = mutableMapOf<String, Pair<Int, Int>>()
+        for ((k, pair) in mix.presets) {
+            val inst = AmbientInstrument.fromKey(k) ?: continue
+            AmbientNative.nativeSetInstrumentPreset(handle, inst.key, pair.first, pair.second)
+            newPresets[inst.key] = pair
+        }
+        saveMixPrefs(newRoutes, newPresets)
+        _state.update {
+            it.copy(
+                defaultSoundFont = activeDefault,
+                routes = newRoutes,
+                presets = newPresets,
+            )
+        }
+    }
+
     fun play() {
         if (!AmbientNative.isLoaded) {
             _state.update { it.copy(error = "Background audio native library isn't available on this build") }
@@ -759,6 +1165,10 @@ class AmbientController(private val appContext: Context) {
         private const val KEY_DEFAULT_SF = "default_sf"
         private const val KEY_ROUTES = "routes_json"
         private const val KEY_PRESETS = "presets_json"
+        private const val KEY_NATURE_LAYERS = "nature_layers_json"
+        private const val KEY_BACKDROP_LEVEL = "nature_backdrop"
+        private const val KEY_AUTO_SYNC_WIFI = "auto_sync_wifi"
+        private const val KEY_LAST_MIX_CHANGED = "last_mix_changed"
         private const val RENDER_FLOATS = 2048 // 1024 stereo frames (~21.3 ms @ 48 kHz)
         private const val STATUS_POLL_BLOCKS = 20 // ~425 ms
 
@@ -808,6 +1218,31 @@ class AmbientController(private val appContext: Context) {
                 arr.put(p.first)
                 arr.put(p.second)
                 obj.put(k, arr)
+            }
+            return obj.toString()
+        }
+
+        private fun decodeNatureLayers(raw: String?): Map<String, Float> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+            return buildMap {
+                for (k in obj.keys()) {
+                    if (AmbientSoundLayer.fromKey(k) == null) continue
+                    val v = obj.optDouble(k, 0.0).toFloat()
+                    if (v.isFinite() && v > 0.005f) {
+                        put(k, v.coerceIn(0f, 1f))
+                    }
+                }
+            }
+        }
+
+        private fun encodeNatureLayers(layers: Map<String, Float>): String {
+            val obj = JSONObject()
+            for (layer in AmbientSoundLayer.entries) {
+                val v = layers[layer.key] ?: 0f
+                if (v.isFinite() && v > 0.005f) {
+                    obj.put(layer.key, v.coerceIn(0f, 1f).toDouble())
+                }
             }
             return obj.toString()
         }

@@ -6,6 +6,7 @@ import com.jimboyo.localbeat.playlists.Playlist
 import kotlinx.coroutines.flow.StateFlow
 
 import org.json.JSONObject
+import java.io.File
 
 /** Embedded userspace WireGuard tunnel config (docs/onboarding.md). */
 data class EmbeddedTunnelConfig(
@@ -175,6 +176,17 @@ interface MusicServer {
     /** A server song failed to load or stopped mid-stream: check the connection now. */
     fun reportStreamFailure()
 
+    suspend fun fetchSoundFonts(): Result<ServerSoundFonts> =
+        Result.failure(UnsupportedOperationException("Not available in offline edition"))
+
+    suspend fun downloadSoundFont(name: String, dest: File, onProgress: (Float) -> Unit = {}): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Not available in offline edition"))
+
+    suspend fun saveAmbientMix(mix: ServerAmbientMix): Result<ServerAmbientMix> =
+        Result.failure(UnsupportedOperationException("Not available in offline edition"))
+
+    fun isOnUnmeteredWifi(): Boolean = false
+
     /** Saves the settings and (re)connects, or turns the server off. */
     fun update(settings: ServerSettings)
     /** Claims a `localbeat://join/...` invite and connects immediately; returns the assigned device name. */
@@ -220,3 +232,22 @@ interface MusicServer {
     /** A server song's cover image, or null. Blocking: call off the main thread. */
     fun coverBytes(track: Track): ByteArray?
 }
+
+data class ServerSoundFontPack(
+    val name: String,
+    val size: Long,
+    val md5: String,
+    val changed: Long,
+)
+
+data class ServerAmbientMix(
+    val defaultSoundFont: String? = null,
+    val routes: Map<String, String> = emptyMap(),
+    val presets: Map<String, Pair<Int, Int>> = emptyMap(),
+    val changed: Long = 0L,
+)
+
+data class ServerSoundFonts(
+    val packs: List<ServerSoundFontPack> = emptyList(),
+    val mix: ServerAmbientMix? = null,
+)

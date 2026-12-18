@@ -119,6 +119,30 @@ internal class SubsonicApi(
         call("deletePlaylist", listOf("id" to id))
     }
 
+    fun soundFontDownloadUrl(name: String): String = url("downloadSoundFont", listOf("name" to name))
+
+    fun soundFonts(): ServerSoundFonts {
+        val sf = call("getSoundFonts").optJSONObject("soundFonts") ?: return ServerSoundFonts()
+        val arr = sf.optJSONArray("pack") ?: JSONArray()
+        val packs = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name", "").ifBlank { return@mapNotNull null }
+            ServerSoundFontPack(
+                name = name,
+                size = o.optLong("size"),
+                md5 = o.optString("md5"),
+                changed = o.optLong("changed"),
+            )
+        }
+        val mix = sf.optJSONObject("mix")?.let(::parseAmbientMix)
+        return ServerSoundFonts(packs = packs, mix = mix)
+    }
+
+    fun saveAmbientMix(mix: ServerAmbientMix): ServerAmbientMix {
+        val ok = post("saveAmbientMix", listOf("mix" to encodeAmbientMix(mix).toString()))
+        return ok.optJSONObject("mix")?.let(::parseAmbientMix) ?: mix
+    }
+
     /** This device's Kept albums and playlists (`localbeatKept` extension). */
     fun kept(): KeptSnapshot = parseKept(call("getKept").optJSONObject("kept"))
 
@@ -351,6 +375,47 @@ internal class SubsonicApi(
 
         /** "2026-11-08T21:37:01.123Z" -> seconds since 1970 (0 if missing). */
         fun isoSeconds(s: String): Long = runCatching { java.time.Instant.parse(s).epochSecond }.getOrDefault(0)
+
+        fun parseAmbientMix(o: JSONObject): ServerAmbientMix {
+            val defaultSf = o.optString("defaultSoundFont", "").ifBlank { null }
+            val routesObj = o.optJSONObject("routes")
+            val routes = buildMap {
+                if (routesObj != null) {
+                    for (k in routesObj.keys()) {
+                        val v = routesObj.optString(k, "").trim()
+                        if (v.isNotEmpty()) put(k, v)
+                    }
+                }
+            }
+            val presetsObj = o.optJSONObject("presets")
+            val presets = buildMap {
+                if (presetsObj != null) {
+                    for (k in presetsObj.keys()) {
+                        val arr = presetsObj.optJSONArray(k) ?: continue
+                        if (arr.length() == 2) put(k, arr.optInt(0) to arr.optInt(1))
+                    }
+                }
+            }
+            return ServerAmbientMix(
+                defaultSoundFont = defaultSf,
+                routes = routes,
+                presets = presets,
+                changed = o.optLong("changed"),
+            )
+        }
+
+        fun encodeAmbientMix(mix: ServerAmbientMix): JSONObject = JSONObject().apply {
+            if (!mix.defaultSoundFont.isNullOrBlank()) put("defaultSoundFont", mix.defaultSoundFont)
+            val routesObj = JSONObject()
+            for ((k, v) in mix.routes) routesObj.put(k, v)
+            put("routes", routesObj)
+            val presetsObj = JSONObject()
+            for ((k, p) in mix.presets) {
+                presetsObj.put(k, JSONArray().apply { put(p.first); put(p.second) })
+            }
+            put("presets", presetsObj)
+            put("changed", mix.changed)
+        }
     }
 }
 

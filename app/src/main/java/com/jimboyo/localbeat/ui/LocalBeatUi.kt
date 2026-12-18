@@ -111,7 +111,6 @@ import com.jimboyo.localbeat.server.OfflineState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 sealed interface Screen {
     data class AlbumPage(val id: String) : Screen
@@ -620,7 +619,7 @@ private fun TopControls(ui: Ui, lib: Library, expanded: Boolean) {
                         Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
                             Text("Background · ${ambient.genre.label}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "${st.intensityLabel} · ${st.keyName} · ${st.bpm.roundToInt()} BPM",
+                                st.subtitle(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

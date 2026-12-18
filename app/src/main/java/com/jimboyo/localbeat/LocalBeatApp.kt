@@ -50,7 +50,7 @@ class LocalBeatApp : Application() {
         playlists = PlaylistStore(this)
         settings = Settings(this)
         equalizer = EqualizerStore(this)
-        ambient = AmbientController(this)
+        ambient = AmbientController(this).apply { bindServer(server) }
 
         // When the music server is enabled, it is the sole library source (ADR-0002).
         server?.let { s ->

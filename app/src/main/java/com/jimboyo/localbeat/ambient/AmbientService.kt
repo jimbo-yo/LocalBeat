@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Foreground media service + system `MediaSession` for continuous Background playback.
@@ -105,7 +104,7 @@ class AmbientService : Service() {
                 .putString(MediaMetadata.METADATA_KEY_TITLE, "Background · ${s.genre.label}")
                 .putString(
                     MediaMetadata.METADATA_KEY_ARTIST,
-                    "${status.intensityLabel} · ${status.keyName} · ${status.bpm.roundToInt()} BPM",
+                    status.subtitle(),
                 )
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, status.soundEngine)
                 .build()
@@ -146,7 +145,7 @@ class AmbientService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_all_music)
             .setContentTitle("Background · ${s.genre.label}")
-            .setContentText("${status.intensityLabel} · ${status.keyName} · ${status.bpm.roundToInt()} BPM")
+            .setContentText(status.subtitle())
             .setSubText(status.soundEngine)
             .setContentIntent(openAppIntent())
             .setOngoing(s.playing)
