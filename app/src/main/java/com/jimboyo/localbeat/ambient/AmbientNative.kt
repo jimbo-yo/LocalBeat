@@ -31,4 +31,8 @@ object AmbientNative {
     @JvmStatic external fun nativeSetInstrumentRoute(handle: Long, instKey: String, mode: Int, sfKey: String)
     @JvmStatic external fun nativeSetInstrumentPreset(handle: Long, instKey: String, bank: Int, patch: Int)
     @JvmStatic external fun nativeInspectSoundFontJson(path: String): String
+    @JvmStatic external fun nativeSetSoundLayer(handle: Long, layerKey: String, level: Float)
+    @JvmStatic external fun nativeSetSoundscapePreset(handle: Long, presetKey: String)
+    @JvmStatic external fun nativeSetBackdropLevel(handle: Long, level: Float)
+    @JvmStatic external fun nativeSoundscapeJson(handle: Long): String
 }

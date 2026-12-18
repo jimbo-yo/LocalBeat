@@ -1027,6 +1027,72 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         a.reportDeviceStatus(freeBytes, st.bytes, st.ready.size, st.pinned.size)
     }
 
+    override fun isOnUnmeteredWifi(): Boolean =
+        onWifi && !connectivity.isActiveNetworkMetered
+
+    override suspend fun fetchSoundFonts(): Result<ServerSoundFonts> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val a = api ?: return@withContext Result.failure(IOException("Music server is off"))
+        meteredBlock()?.let { return@withContext Result.failure(StreamBlockedException(it)) }
+        runCatching { a.soundFonts() }
+    }
+
+    override suspend fun downloadSoundFont(name: String, dest: File, onProgress: (Float) -> Unit): Result<Unit> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val a = api ?: return@withContext Result.failure(IOException("Music server is off"))
+            meteredBlock()?.let { return@withContext Result.failure(StreamBlockedException(it)) }
+            dest.parentFile?.mkdirs()
+            val part = File(dest.parentFile, "${dest.name}.part")
+            val c = URL(a.soundFontDownloadUrl(name)).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 10_000
+                c.readTimeout = 60_000
+                if (c.responseCode != 200) return@withContext Result.failure(IOException("HTTP ${c.responseCode}"))
+                if (c.contentType?.startsWith("application/json") == true) {
+                    return@withContext Result.failure(IOException("Server refused SoundFont download"))
+                }
+                val expected = c.contentLengthLong.coerceAtLeast(1L)
+                var done = 0L
+                var reported = 0L
+                c.inputStream.use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            kotlin.coroutines.coroutineContext.ensureActive()
+                            meteredBlock()?.let { throw StreamBlockedException(it) }
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            if (done - reported >= 128 * 1024 || done == expected) {
+                                reported = done
+                                onProgress((done.toFloat() / expected).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                }
+                if (done < 12L) throw IOException("Downloaded SoundFont was empty or corrupt")
+                if (dest.exists()) dest.delete()
+                if (!part.renameTo(dest)) {
+                    part.copyTo(dest, overwrite = true)
+                    part.delete()
+                }
+                onProgress(1f)
+                Result.success(Unit)
+            } catch (t: Throwable) {
+                part.delete()
+                Result.failure(t)
+            } finally {
+                c.disconnect()
+            }
+        }
+
+    override suspend fun saveAmbientMix(mix: ServerAmbientMix): Result<ServerAmbientMix> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val a = api ?: return@withContext Result.failure(IOException("Music server is off"))
+            meteredBlock()?.let { return@withContext Result.failure(StreamBlockedException(it)) }
+            runCatching { a.saveAmbientMix(mix) }
+        }
+
     override suspend fun syncKeptOnce(): Boolean {
         val a = api ?: return true
         if (!_settings.value.enabled) return true

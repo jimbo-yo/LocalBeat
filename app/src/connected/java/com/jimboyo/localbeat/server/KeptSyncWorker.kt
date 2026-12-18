@@ -24,10 +24,12 @@ class KeptSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val server = (applicationContext as? LocalBeatApp)?.server ?: return Result.success()
+        val app = applicationContext as? LocalBeatApp ?: return Result.success()
+        val server = app.server ?: return Result.success()
         if (!server.settings.value.enabled) return Result.success()
         return try {
             val ok = server.syncKeptOnce()
+            app.ambient.runWifiAutoSyncIfEnabled()
             Log.i(TAG, "Background Kept sync finished: ok=$ok")
             if (ok) Result.success() else Result.retry()
         } catch (e: kotlinx.coroutines.CancellationException) {

@@ -1,5 +1,7 @@
 package com.jimboyo.localbeat.ambient
 
+import com.jimboyo.localbeat.server.ServerAmbientMix
+import com.jimboyo.localbeat.server.ServerSoundFontPack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +16,7 @@ class AmbientModelsTest {
         assertEquals(AmbientGenre.JAZZ, AmbientGenre.fromId(1))
         assertEquals(AmbientGenre.ROCK, AmbientGenre.fromId(2))
         assertEquals(AmbientGenre.ELECTRONIC, AmbientGenre.fromId(3))
+        assertEquals(AmbientGenre.NATURE, AmbientGenre.fromId(4))
         assertEquals(AmbientGenre.CLASSICAL, AmbientGenre.fromId(99))
     }
 
@@ -95,5 +98,92 @@ class AmbientModelsTest {
         assertNull(AmbientInstrument.fromKey("unknown"))
         assertFalse(AmbientInstrument.ROCK_LEAD.isDrum)
         assertTrue(AmbientInstrument.ROCK_DRUMS.isDrum)
+    }
+
+    @Test
+    fun ambientStateDefaultsAutoSyncWifiOn() {
+        val state = AmbientState()
+        assertTrue(state.autoSyncWifi)
+        assertTrue(state.serverPacks.isEmpty())
+        val mix = ServerAmbientMix(defaultSoundFont = "GM.sf2")
+        val pack = ServerSoundFontPack("GM.sf2", 1024L, "abc", 10L)
+        assertEquals("GM.sf2", mix.defaultSoundFont)
+        assertEquals(1024L, pack.size)
+    }
+
+    @Test
+    fun natureGenreLayersPresetsAndSubtitleWork() {
+        assertEquals(8, AmbientSoundLayer.NATURE.size)
+        assertEquals(3, AmbientSoundLayer.NOISE.size)
+        for (layer in AmbientSoundLayer.entries) {
+            assertEquals(layer, AmbientSoundLayer.fromKey(layer.key))
+        }
+        assertEquals(AmbientSoundLayer.ROOF_RAIN, AmbientSoundLayer.fromKey("roof_rain"))
+        assertEquals(AmbientSoundLayer.TIN_ROOF_RAIN, AmbientSoundLayer.fromKey("tin_roof_rain"))
+        assertNull(AmbientSoundLayer.fromKey("unknown"))
+
+        for (preset in AmbientSoundscapePreset.entries) {
+            assertEquals(preset, AmbientSoundscapePreset.fromKey(preset.key))
+            assertEquals(preset, AmbientSoundscapePreset.matchingPreset(preset.levels))
+            assertEquals(preset.label, AmbientSoundscapePreset.describeMix(preset.levels))
+        }
+        assertEquals(AmbientSoundscapePreset.RAIN_ON_ROOF, AmbientSoundscapePreset.fromKey("rain_on_roof"))
+        assertEquals(AmbientSoundscapePreset.INDOOR_STORM, AmbientSoundscapePreset.fromKey("indoor_storm"))
+        assertEquals(AmbientSoundscapePreset.TIN_ROOF_RAIN, AmbientSoundscapePreset.fromKey("tin_roof_rain"))
+        assertEquals("Silent", AmbientSoundscapePreset.describeMix(emptyMap()))
+        assertEquals("Outdoor Rain", AmbientSoundscapePreset.describeMix(mapOf("rain" to 0.8f)))
+        assertEquals(
+            "Rain + Fireplace",
+            AmbientSoundscapePreset.describeMix(mapOf("rain" to 0.8f, "fireplace" to 0.5f)),
+        )
+        assertEquals(
+            "Rain + Fireplace +2",
+            AmbientSoundscapePreset.describeMix(
+                mapOf("rain" to 0.8f, "fireplace" to 0.5f, "wind" to 0.4f, "thunder" to 0.3f)
+            ),
+        )
+
+        val natureStatus = AmbientStatus(
+            genre = AmbientGenre.NATURE,
+            intensityLabel = "Calm",
+            section = "Natural",
+            keyName = "Ocean Waves",
+            bpm = 0f,
+        )
+        assertEquals("Calm · Ocean Waves", natureStatus.subtitle())
+        assertEquals("Natural · Ocean Waves", natureStatus.subtitle(showSection = true))
+
+        val musicStatus = AmbientStatus(
+            genre = AmbientGenre.CLASSICAL,
+            intensityLabel = "Calm",
+            section = "MainA",
+            keyName = "D minor",
+            bpm = 84.2f,
+        )
+        assertEquals("Calm · D minor · 84 BPM", musicStatus.subtitle())
+        assertEquals("MainA · D minor · 84 BPM", musicStatus.subtitle(showSection = true))
+    }
+
+    @Test
+    fun parseSoundscapeJsonParsesPresetBackdropAndLayers() {
+        val raw = """
+            {
+              "preset": "thunderstorm",
+              "summary": "Thunderstorm",
+              "backdrop": 0.45,
+              "layers": {
+                "rain": 0.85,
+                "thunder": 0.85,
+                "wind": 0.32
+              }
+            }
+        """.trimIndent()
+        val snap = parseSoundscapeJson(raw)
+        assertNotNull(snap)
+        assertEquals("thunderstorm", snap!!.preset)
+        assertEquals("Thunderstorm", snap.summary)
+        assertEquals(0.45f, snap.backdrop, 0.001f)
+        assertEquals(0.85f, snap.layers["rain"] ?: 0f, 0.001f)
+        assertNull(parseSoundscapeJson("not-json"))
     }
 }
