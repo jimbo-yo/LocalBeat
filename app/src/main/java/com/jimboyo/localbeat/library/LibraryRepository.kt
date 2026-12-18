@@ -40,7 +40,7 @@ class LibraryRepository(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val cacheFile = File(context.filesDir, "library.bin")
-    private var started = false
+    private val started = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The phone's own songs (null until loaded) and the music server's (Connected edition). */
     @Volatile private var phoneTracks: List<Track>? = null
@@ -90,15 +90,16 @@ class LibraryRepository(private val context: Context) {
      * MediaStore (owned by the shell), and pending files are invisible to every
      * other app until something rescans them.
      */
-    @Synchronized
+    // Not under the lock, and the library is built off this thread: the playback service calls
+    // this on the main thread as it starts, and building a server's library (thousands of songs)
+    // takes seconds. Holding up the main thread for it got the app killed as not responding.
     fun start() {
-        if (started) return
-        started = true
-        if (serverEnabled) {
-            publishServerOnly()
-            return
-        }
+        if (!started.compareAndSet(false, true)) return
         scope.launch {
+            if (serverEnabled) {
+                publishServerOnly()
+                return@launch
+            }
             LibraryCache.read(cacheFile)?.let(::publishCache)
             mutex.withLock {
                 if (serverEnabled) return@withLock
@@ -153,7 +154,7 @@ class LibraryRepository(private val context: Context) {
         }
         if (changed) {
             synchronized(this) { _generation.value = _generation.value + 1 }
-            if (!enabled && started) rescan(indexFirst = true)
+            if (!enabled && started.get()) rescan(indexFirst = true)
         }
     }
 

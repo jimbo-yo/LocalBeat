@@ -66,6 +66,8 @@ and LocalBeat Studio.)
 - Year: prefer ORIGINALDATE / ORIGINALYEAR (DATE is the CD's release); GENRE
   may have up to 3 values. Both come from the pipeline's `mb-enrich.py`; old
   fre:ac rips lack them until re-ripped
+- LYRICS (FLAC, kept in Opus copies): LRC text when synced, else plain;
+  written by Studio from LRCLIB (LocalBeatStudio `docs/adr/0002-lyrics.md`)
 - `adb push`ed files stay `is_pending=1` and invisible to other apps until a
   media scan; LocalBeat re-indexes Music/ on every start
 - Rippers disagree on apostrophes: grouping folds case, curly/straight quotes
@@ -135,6 +137,11 @@ tools/publish-apk.sh   # Connected APK -> the server's admin page (onboarding do
   `~/backup/localbeat/`, since 2026-11-13). **Back it up**: updates
   need the same key; without it the build falls back to the debug key. Bump
   `versionCode` for every APK handed out
+- **Native libraries are not in git**: `app/src/connected/jniLibs` (the
+  WireGuard tunnel) and `app/src/main/jniLibs` are gitignored, and so is
+  `local.properties`. A fresh clone or `git worktree` must copy them in from
+  an existing checkout, or the build still succeeds but the Connected app
+  can't reach the server (2026-12-17)
 - **Windows checkouts have CRLF line endings** (git `core.autocrlf=true`;
   the committed files are LF). Scripts or text files copied from one to WSL, the Mac server or another Linux machine break. Copy from git instead (`git show
   HEAD:path`, after committing) or from a WSL/Linux clone, and check before
@@ -182,7 +189,13 @@ copy for the suite; Studio points here). Use the glossary's words on screen.
 - Big cover art (two-column album grid)
 - Queues, playlists (create **and share**: .m3u8 with paths relative to
   Music/), genres and decades; the playing song is marked with animated bars
-- Lyrics maybe later, only from the files (embedded or .lrc)
+- Lyrics (0.9.38, 2026-12-17), only from the files: the `LYRICS` tag, read
+  from the Opus file on the phone, else the server's `getLyricsBySongId`
+  (extension `songLyrics`; LocalBeatStudio ADR-0002). Shown as a third face
+  of the Now Playing cover (Cover / Details / Lyrics corner buttons,
+  `ui/CoverLyrics.kt`); synced LRC follows the song, tap a line to seek.
+  Parsing in `tags/Lyrics.kt`. Nothing is fetched from the internet by the
+  phone: Studio's Find lyrics fills the tag
 
 ## Remote access
 
@@ -254,7 +267,7 @@ decisions, 2026-11-17):
   the shell user, as planned 2026-11-12)
 - **Metadata after that:** play history on the phone (counts, last played,
   skips), then tempo/energy measured offline on the laptop (e.g. Essentia),
-  then lyrics from LRCLIB fetched by Studio into `.lrc` files. Rule: the
+  then lyrics from LRCLIB fetched by Studio into a `LYRICS` tag (ADR-0002 in Studio). Rule: the
   laptop fetches or measures and writes tags/files; the phone only reads
 - **Open:** asking from the phone without the laptop (phone AI apps only
   use internet-reachable MCP servers, which clashes with the WireGuard-only

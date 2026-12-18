@@ -3,6 +3,7 @@ package com.jimboyo.localbeat.server
 import android.net.Uri
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.playlists.Playlist
+import com.jimboyo.localbeat.tags.Lyrics
 import kotlinx.coroutines.flow.StateFlow
 
 import org.json.JSONObject
@@ -219,4 +220,11 @@ interface MusicServer {
 
     /** A server song's cover image, or null. Blocking: call off the main thread. */
     fun coverBytes(track: Track): ByteArray?
+
+    /**
+     * A server song's lyrics: from its file if it's kept on the phone, else asked of the
+     * server (OpenSubsonic `songLyrics`); null if it has none or the server can't be asked.
+     * Blocking: call off the main thread.
+     */
+    fun lyrics(track: Track): Lyrics? = null
 }

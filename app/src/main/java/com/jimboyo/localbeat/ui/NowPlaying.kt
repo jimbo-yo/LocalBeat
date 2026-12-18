@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
@@ -115,9 +116,14 @@ fun NowPlayingBody(ui: Ui, lib: Library, modifier: Modifier) {
 @Composable
 private fun NowPlayingArtSection(ui: Ui, lib: Library, track: Track?, album: Album?, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        // Tap the cover to turn it over: the back holds what the tags say about the song and album.
-        // Turns back by itself when the song changes.
-        var flipped by rememberSaveable(track?.id) { mutableStateOf(false) }
+        // Tap the cover to turn it over: the back holds what the tags say about the song and album,
+        // or (the lyrics button) the song's lyrics. Details turn back by themselves when the song
+        // changes; lyrics stay, following the next song.
+        var face by rememberSaveable { mutableStateOf(CoverFace.Cover) }
+        var lastBack by remember { mutableStateOf(CoverFace.Details) }
+        if (face != CoverFace.Cover) lastBack = face
+        LaunchedEffect(track?.id) { if (face == CoverFace.Details) face = CoverFace.Cover }
+        val flipped = face != CoverFace.Cover
         val turn by animateFloatAsState(if (flipped) 180f else 0f, tween(420, easing = FastOutSlowInEasing), label = "coverTurn")
         val density = LocalDensity.current.density
         Box(Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(1f)) {
@@ -125,22 +131,48 @@ private fun NowPlayingArtSection(ui: Ui, lib: Library, track: Track?, album: Alb
                 Modifier.fillMaxSize()
                     .graphicsLayer { rotationY = turn; cameraDistance = 16f * density }
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = track != null, onClickLabel = if (flipped) "Show the cover" else "Show song details") { flipped = !flipped },
+                    // On the lyrics a tap is for a line; the buttons turn it back.
+                    .clickable(enabled = track != null && face != CoverFace.Lyrics, onClickLabel = if (flipped) "Show the cover" else "Show song details") {
+                        face = if (flipped) CoverFace.Cover else CoverFace.Details
+                    },
             ) {
-                if (turn <= 90f || track == null) AlbumArt(album, Modifier.fillMaxSize(), maxPx = 1200, cornerRadius = 14.dp)
-                else CoverBack(track, album, Modifier.fillMaxSize().graphicsLayer { rotationY = 180f })
+                val back = Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }
+                when {
+                    turn <= 90f || track == null -> AlbumArt(album, Modifier.fillMaxSize(), maxPx = 1200, cornerRadius = 14.dp)
+                    lastBack == CoverFace.Lyrics -> CoverLyrics(ui, track, album, back)
+                    else -> CoverBack(track, album, back)
+                }
             }
-            // The visible way in: stays put while the cover turns.
-            if (track != null) IconButton(
-                onClick = { flipped = !flipped },
-                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(40.dp)
-                    .background(if (flipped) Color.Transparent else Color.Black.copy(alpha = 0.45f), CircleShape),
-            ) {
-                Icon(
-                    if (flipped) Icons.Outlined.Album else Icons.Outlined.Info,
-                    if (flipped) "Show the cover" else "Song details",
-                    Modifier.size(22.dp), tint = if (flipped) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
-                )
+            // The visible ways in: they stay put while the cover turns.
+            if (track != null) Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable
+                fun CornerButton(to: CoverFace, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
+                    IconButton(
+                        onClick = { face = to },
+                        Modifier.size(40.dp).background(if (flipped) Color.Transparent else Color.Black.copy(alpha = 0.45f), CircleShape),
+                    ) {
+                        Icon(icon, label, Modifier.size(22.dp), tint = when (face) {
+                            // The details face is the theme's colours; the cover and the lyrics are dark.
+                            CoverFace.Details -> MaterialTheme.colorScheme.onSurfaceVariant
+                            CoverFace.Lyrics -> Color.White.copy(alpha = 0.8f)
+                            CoverFace.Cover -> Color.White
+                        })
+                    }
+                }
+                when (face) {
+                    CoverFace.Cover -> {
+                        CornerButton(CoverFace.Lyrics, Icons.Outlined.Lyrics, "Lyrics")
+                        CornerButton(CoverFace.Details, Icons.Outlined.Info, "Song details")
+                    }
+                    CoverFace.Details -> {
+                        CornerButton(CoverFace.Lyrics, Icons.Outlined.Lyrics, "Lyrics")
+                        CornerButton(CoverFace.Cover, Icons.Outlined.Album, "Show the cover")
+                    }
+                    CoverFace.Lyrics -> {
+                        CornerButton(CoverFace.Details, Icons.Outlined.Info, "Song details")
+                        CornerButton(CoverFace.Cover, Icons.Outlined.Album, "Show the cover")
+                    }
+                }
             }
         }
         FlowRow(

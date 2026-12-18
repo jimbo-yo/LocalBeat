@@ -27,6 +27,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.jimboyo.localbeat.tags.Lyrics
+import com.jimboyo.localbeat.tags.LyricsReader
 import com.jimboyo.localbeat.tags.OggTags
 import java.io.File
 import java.io.FileInputStream
@@ -191,7 +193,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                     }
                     immediateBlocked = !wifi && !_settings.value.useMobileData
                 }
-                if (shouldReprobe) tunnelBridge?.reprobe(preferPublic = preferPublic)
+                syncTunnelForNetwork()
+                if (shouldReprobe && meteredBlock() == null) tunnelBridge?.reprobe(preferPublic = preferPublic)
                 refreshTunnelState()
                 scheduleHandoffKicks(immediateIfBlocked = immediateBlocked)
                 resumeDownloads()
@@ -228,7 +231,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                         shouldSchedule = true
                     }
                 }
-                if (shouldReprobe) tunnelBridge?.reprobe(preferPublic = preferPublic)
+                syncTunnelForNetwork()
+                if (shouldReprobe && meteredBlock() == null) tunnelBridge?.reprobe(preferPublic = preferPublic)
                 refreshTunnelState()
                 if (shouldSchedule) scheduleHandoffKicks(immediateIfBlocked = immediateBlocked)
                 resumeDownloads()
@@ -245,7 +249,8 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
                         preferPublic = !onWifi
                     }
                 }
-                if (shouldReprobe) {
+                syncTunnelForNetwork()
+                if (shouldReprobe && meteredBlock() == null) {
                     tunnelBridge?.reprobe(preferPublic = preferPublic)
                     refreshTunnelState()
                     scheduleHandoffKicks(immediateIfBlocked = false)
@@ -313,6 +318,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         _settings.value = s
         // Only the mobile-data or sound switch changed: no need to reconnect.
         if (old != s && old.copy(useMobileData = s.useMobileData, connectionSound = s.connectionSound) == s && api != null) {
+            if (old.useMobileData != s.useMobileData) syncTunnelForNetwork()
             kick.trySend(Unit)
             startDownloads()
             return
@@ -679,10 +685,23 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
     }
 
     @Synchronized
+    private fun syncTunnelForNetwork() {
+        val s = _settings.value
+        if (!s.enabled || s.tunnel == null || meteredBlock() != null) {
+            stopTunnel()
+            return
+        }
+        if (tunnelBridge == null && s.address.isNotBlank()) {
+            api = apiFor(s)
+        }
+    }
+
+    @Synchronized
     private fun apiFor(s: ServerSettings): SubsonicApi {
         val tun = s.tunnel
-        if (tun == null) {
+        if (tun == null || meteredBlock() != null) {
             stopTunnel()
+            refreshTunnelState()
             return SubsonicApi(s.address, s.username, s.password)
         }
         val existing = tunnelBridge
@@ -1270,6 +1289,21 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         } finally {
             c.disconnect()
         }
+    }
+
+    override fun lyrics(track: Track): Lyrics? {
+        if (!track.onServer) return null
+        // A kept song carries its lyrics: the server's Opus copies keep the LYRICS tag.
+        offlineFile(track.id)?.let { f ->
+            return runCatching { FileInputStream(f).channel.use(LyricsReader::fromOgg) }.getOrNull()
+        }
+        val a = api ?: return null
+        if (meteredBlock() != null) return null
+        val status = _status.value
+        if (status !is ServerStatus.Connected || "songLyrics" !in status.extensions) return null
+        return runCatching { a.lyrics(track.serverSongId) }
+            .onFailure { Log.i(TAG, "Lyrics for ${track.title}: ${it.message}") }
+            .getOrNull()
     }
 
     private companion object {

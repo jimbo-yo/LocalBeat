@@ -20,12 +20,14 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -169,6 +171,29 @@ private fun ServerSettingsEntry(ui: Ui) {
         }
         Spacer(Modifier.width(4.dp))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (settings.enabled) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { server.update(settings.copy(useMobileData = !settings.useMobileData)) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
+                Text("Use mobile data", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Off: Wi-Fi only — no streaming, downloads, or server traffic on mobile data.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = settings.useMobileData,
+                onCheckedChange = { on -> server.update(settings.copy(useMobileData = on)) },
+            )
+        }
     }
 }
 
