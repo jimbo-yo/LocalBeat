@@ -137,6 +137,11 @@ tools/publish-apk.sh   # Connected APK -> the server's admin page (onboarding do
   `~/backup/localbeat/`, since 2026-11-13). **Back it up**: updates
   need the same key; without it the build falls back to the debug key. Bump
   `versionCode` for every APK handed out
+- **Native libraries are not in git**: `app/src/connected/jniLibs` (the
+  WireGuard tunnel) and `app/src/main/jniLibs` are gitignored, and so is
+  `local.properties`. A fresh clone or `git worktree` must copy them in from
+  an existing checkout, or the build still succeeds but the Connected app
+  can't reach the server (2026-12-17)
 - **Windows checkouts have CRLF line endings** (git `core.autocrlf=true`;
   the committed files are LF). Scripts or text files copied from one to WSL, the Mac server or another Linux machine break. Copy from git instead (`git show
   HEAD:path`, after committing) or from a WSL/Linux clone, and check before
@@ -184,8 +189,13 @@ copy for the suite; Studio points here). Use the glossary's words on screen.
 - Big cover art (two-column album grid)
 - Queues, playlists (create **and share**: .m3u8 with paths relative to
   Music/), genres and decades; the playing song is marked with animated bars
-- Lyrics later, only from the files: the `LYRICS` tag, via the server's
-  `getLyricsBySongId` (LocalBeatStudio ADR-0002)
+- Lyrics (0.9.38, 2026-12-17), only from the files: the `LYRICS` tag, read
+  from the Opus file on the phone, else the server's `getLyricsBySongId`
+  (extension `songLyrics`; LocalBeatStudio ADR-0002). Shown as a third face
+  of the Now Playing cover (Cover / Details / Lyrics corner buttons,
+  `ui/CoverLyrics.kt`); synced LRC follows the song, tap a line to seek.
+  Parsing in `tags/Lyrics.kt`. Nothing is fetched from the internet by the
+  phone: Studio's Find lyrics fills the tag
 
 ## Remote access
 

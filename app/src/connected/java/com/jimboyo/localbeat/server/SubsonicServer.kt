@@ -27,6 +27,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.jimboyo.localbeat.tags.Lyrics
+import com.jimboyo.localbeat.tags.LyricsReader
 import com.jimboyo.localbeat.tags.OggTags
 import java.io.File
 import java.io.FileInputStream
@@ -1353,6 +1355,21 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
         } finally {
             c.disconnect()
         }
+    }
+
+    override fun lyrics(track: Track): Lyrics? {
+        if (!track.onServer) return null
+        // A kept song carries its lyrics: the server's Opus copies keep the LYRICS tag.
+        offlineFile(track.id)?.let { f ->
+            return runCatching { FileInputStream(f).channel.use(LyricsReader::fromOgg) }.getOrNull()
+        }
+        val a = api ?: return null
+        if (meteredBlock() != null) return null
+        val status = _status.value
+        if (status !is ServerStatus.Connected || "songLyrics" !in status.extensions) return null
+        return runCatching { a.lyrics(track.serverSongId) }
+            .onFailure { Log.i(TAG, "Lyrics for ${track.title}: ${it.message}") }
+            .getOrNull()
     }
 
     private companion object {

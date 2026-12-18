@@ -3,6 +3,7 @@ package com.jimboyo.localbeat.server
 import com.jimboyo.localbeat.library.Track
 import com.jimboyo.localbeat.library.shortHash
 import com.jimboyo.localbeat.playlists.Playlist
+import com.jimboyo.localbeat.tags.Lyrics
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -194,6 +195,12 @@ internal class SubsonicApi(
         val r = call("ping")
         return Ping(r.optString("type", "subsonic"), r.optString("serverVersion", r.optString("version")), r.optBoolean("openSubsonic"))
     }
+
+    /**
+     * A song's lyrics (OpenSubsonic `getLyricsBySongId`): the first synced set, else the
+     * first set; null if it has none.
+     */
+    fun lyrics(songId: String): Lyrics? = lyricsFrom(call("getLyricsBySongId", listOf("id" to songId)))
 
     /** The OpenSubsonic extensions the server declares (empty for plain Subsonic servers). */
     fun extensions(): Set<String> = runCatching {
@@ -420,6 +427,24 @@ internal class SubsonicApi(
 }
 
 /** The server's playlists as saved on the phone (for when the server is out of reach). */
+/**
+ * The lyrics in a `getLyricsBySongId` answer (`lyricsList.structuredLyrics`): the first
+ * synced set, its `offset` applied, else the first set; null if there are none.
+ */
+internal fun lyricsFrom(response: JSONObject): Lyrics? {
+    val sets = response.optJSONObject("lyricsList")?.optJSONArray("structuredLyrics") ?: return null
+    val all = (0 until sets.length()).mapNotNull { sets.optJSONObject(it) }
+    val set = all.firstOrNull { it.optBoolean("synced") } ?: all.firstOrNull() ?: return null
+    val synced = set.optBoolean("synced")
+    val offset = set.optLong("offset", 0)
+    val lines = set.optJSONArray("line") ?: return null
+    val out = (0 until lines.length()).mapNotNull { lines.optJSONObject(it) }.map { l ->
+        val start = if (synced && l.has("start")) (l.optLong("start") + offset).coerceAtLeast(0) else null
+        Lyrics.Line(start, l.optString("value"))
+    }
+    return if (out.none { it.text.isNotBlank() }) null else Lyrics(out)
+}
+
 internal fun playlistsToJson(lists: List<Playlist>): String = JSONArray().apply {
     for (p in lists) put(
         JSONObject()
