@@ -2,6 +2,8 @@ package com.jimboyo.localbeat.server
 
 import android.net.Uri
 import com.jimboyo.localbeat.library.Track
+import com.jimboyo.localbeat.playback.StreamFormat
+import com.jimboyo.localbeat.playback.StreamNetwork
 import com.jimboyo.localbeat.playlists.Playlist
 import com.jimboyo.localbeat.tags.Lyrics
 import kotlinx.coroutines.flow.StateFlow
@@ -65,17 +67,22 @@ data class ServerSettings(
     val password: String = "",
     /** Stream and download music over mobile data too (and metered Wi-Fi such as a hotspot). Off: Wi-Fi only. */
     val useMobileData: Boolean = false,
+    /** Play FLAC on mobile data too, where the output benefits. Off: Opus there. */
+    val flacOnMobileData: Boolean = false,
     /** A short tone when the server connects or disconnects while music is playing. */
     val connectionSound: Boolean = true,
     /** Embedded WireGuard tunnel config (null for direct/legacy connections). */
     val tunnel: EmbeddedTunnelConfig? = null,
 ) {
     override fun toString(): String =
-        "ServerSettings(enabled=$enabled, address=$address, username=$username, password=***, useMobileData=$useMobileData, connectionSound=$connectionSound, tunnel=${tunnel != null})"
+        "ServerSettings(enabled=$enabled, address=$address, username=$username, password=***, useMobileData=$useMobileData, flacOnMobileData=$flacOnMobileData, connectionSound=$connectionSound, tunnel=${tunnel != null})"
 }
 
 /** Thrown when the player asks for a server song that isn't allowed right now (e.g. on mobile data). */
 class StreamBlockedException(message: String) : java.io.IOException(message)
+
+/** One stream of a server song: where it loads from, and what it's called in the stream cache. */
+data class StreamSource(val uri: Uri, val cacheKey: String)
 
 sealed interface ServerStatus {
     data object Off : ServerStatus
@@ -202,6 +209,22 @@ interface MusicServer {
      * plays from the file; a pinned file that was removed streams again.
      */
     fun resolve(uri: Uri): Uri
+
+    // Streaming quality (`playback/StreamQuality.kt`). Stream addresses are made for Opus;
+    // the player picks the format as each song starts loading.
+    /** The song a stream address plays, or null if it isn't (or no longer) in the catalogue. */
+    fun trackOfStream(uri: Uri): Track?
+    /** The same song in this format. */
+    fun streamSource(uri: Uri, format: StreamFormat): StreamSource
+    /** What the song's stream in this format is called in the stream cache. */
+    fun streamCacheKey(track: Track, format: StreamFormat): String
+    /** The network right now, as far as streaming quality cares. */
+    fun streamNetwork(): StreamNetwork
+    /**
+     * Whether the server has the song's Opus copy finished, so it can start in the middle.
+     * Asking makes the server convert it if it hadn't. Blocking: call off the main thread.
+     */
+    fun opusCanSeek(track: Track): Boolean
 
     val offline: StateFlow<OfflineState>
     /** Keeps these songs on the phone (legacy fallback when server lacks `localbeatKept`). */

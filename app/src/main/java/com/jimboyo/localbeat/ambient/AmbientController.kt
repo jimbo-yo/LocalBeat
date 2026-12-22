@@ -850,37 +850,12 @@ class AmbientController(private val appContext: Context) {
             val sf = sfRes.getOrThrow()
             _state.update { it.copy(serverPacks = sf.packs) }
 
-            var discovered = synchronized(handleLock) { scanSoundFontsLocked() }
-            var downloadedCount = 0
-            for (pack in sf.packs) {
-                if (discovered.none { it.fileName == pack.name }) {
-                    _state.update { it.copy(downloadingPack = pack.name, downloadProgress = 0f) }
-                    val dest = File(soundFontsDir, pack.name)
-                    val dlRes = srv.downloadSoundFont(pack.name, dest) { p ->
-                        _state.update { it.copy(downloadProgress = p) }
-                    }
-                    if (dlRes.isFailure) {
-                        _state.update {
-                            it.copy(
-                                syncing = false,
-                                downloadingPack = null,
-                                downloadProgress = 0f,
-                                error = if (silentIfOffline) it.error else (dlRes.exceptionOrNull()?.message ?: "Download failed"),
-                            )
-                        }
-                        return@withLock
-                    }
-                    if (parseInspectJson(AmbientNative.nativeInspectSoundFontJson(dest.absolutePath)).isSuccess) {
-                        AmbientNative.nativePreloadSoundFont(h, dest.absolutePath)
-                        downloadedCount++
-                    } else {
-                        dest.delete()
-                    }
-                }
-            }
-            if (downloadedCount > 0) {
-                discovered = synchronized(handleLock) { scanSoundFontsLocked() }
-            }
+            // Packs are never downloaded here: they are large, and the phone keeps only
+            // the ones picked under "Available on server" (downloadServerPack). The mix
+            // uses the packs present; its other instruments play the built-in sounds.
+            val discovered = synchronized(handleLock) { scanSoundFontsLocked() }
+            val localNames = discovered.map { it.fileName }.toSet()
+            val notHere = sf.packs.count { it.name !in localNames }
 
             var appliedMix = false
             val mix = sf.mix
@@ -891,12 +866,11 @@ class AmbientController(private val appContext: Context) {
                 appliedMix = true
             }
 
+            val onServer = if (notHere > 0) " · $notHere more on the server" else ""
             val note = when {
-                downloadedCount > 0 && appliedMix -> "Synced $downloadedCount SoundFont(s) + mix from server"
-                downloadedCount > 0 -> "Downloaded $downloadedCount SoundFont(s) from server"
-                appliedMix -> "Pulled SoundFont mix from server"
+                appliedMix -> "Pulled SoundFont mix from server$onServer"
                 silentIfOffline -> _state.value.notice
-                else -> "SoundFonts up to date"
+                else -> "SoundFonts up to date$onServer"
             }
             _state.update {
                 it.copy(

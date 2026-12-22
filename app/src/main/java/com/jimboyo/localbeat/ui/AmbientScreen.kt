@@ -785,7 +785,7 @@ private fun ServerSyncBlock(
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
             Text("Auto-sync on Wi-Fi", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(
-                "Download shared packs & Studio mixes on unmetered Wi-Fi.",
+                "Fetch the Studio mix on unmetered Wi-Fi. Packs download only when you tap them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

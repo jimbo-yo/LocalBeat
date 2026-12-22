@@ -4,6 +4,7 @@ import android.app.Application
 import com.jimboyo.localbeat.ambient.AmbientController
 import com.jimboyo.localbeat.art.ArtStore
 import com.jimboyo.localbeat.audio.EqualizerStore
+import com.jimboyo.localbeat.audio.RoadNoiseStore
 import com.jimboyo.localbeat.library.LibraryRepository
 import com.jimboyo.localbeat.playback.QueueStore
 import com.jimboyo.localbeat.playlists.Playlist
@@ -29,6 +30,8 @@ class LocalBeatApp : Application() {
         private set
     lateinit var equalizer: EqualizerStore
         private set
+    lateinit var roadNoise: RoadNoiseStore
+        private set
     lateinit var ambient: AmbientController
         private set
     /** The user's music server; null in the offline edition. */
@@ -50,6 +53,7 @@ class LocalBeatApp : Application() {
         playlists = PlaylistStore(this)
         settings = Settings(this)
         equalizer = EqualizerStore(this)
+        roadNoise = RoadNoiseStore(this)
         ambient = AmbientController(this).apply { bindServer(server) }
 
         // When the music server is enabled, it is the sole library source (ADR-0002).

@@ -25,16 +25,16 @@ import com.jimboyo.localbeat.server.MusicServer
 /**
  * Seeking in music-server songs (Connected edition). Navidrome streams a song
  * it's still converting without seeking, so ExoPlayer can't seek in it. Once the
- * player has read the whole song it is on the phone ([StreamAhead], [onPhoneWhole]),
- * and reloading it gives a stream that can seek: so a seek on an unseekable
- * server song reloads it at the new position.
+ * player has read the whole song it is on the phone ([StreamAhead]), and reloading
+ * it gives a stream that can seek: so a seek on an unseekable server song reloads it
+ * at the new position. FLAC isn't converted, so it always seeks.
  */
 @OptIn(UnstableApi::class)
 class ServerSeekPlayer(
     player: Player,
     private val context: Context,
     private val server: () -> MusicServer?,
-    private val onPhoneWhole: (Track) -> Boolean,
+    private val streams: StreamLoader,
     private val trackOf: (mediaId: String) -> Track?,
 ) : ForwardingPlayer(player) {
 
@@ -158,12 +158,14 @@ class ServerSeekPlayer(
         val s = server() ?: return false
         val item = currentMediaItem ?: return false
         val track = trackOf(item.mediaId)?.takeIf { it.onServer } ?: return false
-        if (!onPhoneWhole(track)) {
+        if (streams.formatOf(item.localConfiguration?.uri) == StreamFormat.FLAC) return false
+        if (!streams.isCached(track, StreamFormat.OPUS)) {
             Toast.makeText(context, "Still loading this song from the server; seeking works in a few seconds.", Toast.LENGTH_SHORT).show()
             return true
         }
         // A fresh URL (new auth salt) makes ExoPlayer load the song again, now seekable.
         val uri = s.streamUri(track) ?: return false
+        streams.forceOpus(uri) // what's on the phone, and what was playing
         replaceMediaItem(index, item.buildUpon().setUri(uri).build())
         super.seekTo(index, positionMs)
         return true

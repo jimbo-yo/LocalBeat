@@ -33,6 +33,11 @@ class SubsonicTest {
         assertTrue("never the password itself", "sesame" !in url.toString())
         // A fresh salt every time.
         assertTrue(api.streamUrl("x") != api.streamUrl("x"))
+        // The original file: the same address and login, without conversion.
+        val opus = api.streamUrl("song 1")
+        val raw = SubsonicApi.originalUrl(opus)
+        assertTrue(raw, "format=raw" in raw && "maxBitRate" !in raw && "format=opus" !in raw)
+        assertEquals(opus.substringAfter("&u="), raw.substringAfter("&u="))
     }
 
     @Test fun errorResponses() {

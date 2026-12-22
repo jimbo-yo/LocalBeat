@@ -127,6 +127,19 @@ fun ServerSettingsScreen(ui: Ui, lib: Library) {
                 }
                 Switch(settings.useMobileData, { on -> server.update(settings.copy(useMobileData = on)) })
             }
+            if (settings.useMobileData) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("FLAC on mobile data", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "On: CD rips play as FLAC on wired headphones and Android Auto on mobile data too, with no limit: " +
+                                "about 300–450 MB an hour. Off: Opus, about 70 MB an hour. Never FLAC while roaming or with Data Saver on.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(settings.flacOnMobileData, { on -> server.update(settings.copy(flacOnMobileData = on)) })
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Sound when the connection changes", style = MaterialTheme.typography.bodyLarge)

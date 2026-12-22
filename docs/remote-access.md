@@ -222,9 +222,9 @@ Two separate steps, two QR codes. The Pi stays headless: no monitor, no X.
   to use for music** (a size limit). Downloaded music never goes over it.
 - Optional **"Only use FLAC"** checkbox for audiophiles: download the lossless
   originals instead of Opus. Roughly 4-5x the space per album, so the size
-  limit holds far fewer albums. (Note: LocalBeat's equaliser currently takes
-  16-bit or float audio; 24-bit FLAC would need support added, or ExoPlayer
-  set to float output.)
+  limit holds far fewer albums. (24-bit FLAC plays as 16-bit, which the
+  equaliser and road noise compression take. Don't turn on ExoPlayer's float
+  output for it: Media3 then leaves both out.)
 
 **Pinning and making space**
 - Albums and songs (and probably artists and playlists) can be **pinned to

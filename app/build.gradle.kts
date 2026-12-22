@@ -22,8 +22,8 @@ android {
         // Personal app for a Pixel 9; 33 is the first release with READ_MEDIA_AUDIO.
         minSdk = 33
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.9.39"
+        versionCode = 50
+        versionName = "0.9.41"
     }
 
     signingConfigs {
@@ -83,6 +83,9 @@ dependencies {
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")
+
+    // Only CarConnection: is the phone connected to Android Auto?
+    implementation("androidx.car.app:app:1.7.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")

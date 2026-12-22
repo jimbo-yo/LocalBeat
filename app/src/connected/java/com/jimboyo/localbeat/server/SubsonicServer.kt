@@ -9,6 +9,9 @@ import com.jimboyo.localbeat.LocalBeatApp
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.library.LibraryCache
 import com.jimboyo.localbeat.library.Track
+import com.jimboyo.localbeat.playback.StreamAhead
+import com.jimboyo.localbeat.playback.StreamFormat
+import com.jimboyo.localbeat.playback.StreamNetwork
 import com.jimboyo.localbeat.playlists.Playlist
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +57,7 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             username = prefs.getString("username", "").orEmpty(),
             password = prefs.getString("password", "").orEmpty(),
             useMobileData = prefs.getBoolean("mobileData", false),
+            flacOnMobileData = prefs.getBoolean("flacOnMobileData", false),
             connectionSound = prefs.getBoolean("connectionSound", true),
             tunnel = EmbeddedTunnelConfig.fromJson(prefs.getString("tunnel", null)),
         )
@@ -311,13 +315,16 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             putString("username", s.username)
             putString("password", s.password)
             putBoolean("mobileData", s.useMobileData)
+            putBoolean("flacOnMobileData", s.flacOnMobileData)
             putBoolean("connectionSound", s.connectionSound)
             if (s.tunnel != null) putString("tunnel", s.tunnel.toJson()) else remove("tunnel")
         }
         val old = _settings.value
         _settings.value = s
-        // Only the mobile-data or sound switch changed: no need to reconnect.
-        if (old != s && old.copy(useMobileData = s.useMobileData, connectionSound = s.connectionSound) == s && api != null) {
+        // Only the mobile-data, FLAC or sound switch changed: no need to reconnect.
+        if (old != s && api != null &&
+            old.copy(useMobileData = s.useMobileData, flacOnMobileData = s.flacOnMobileData, connectionSound = s.connectionSound) == s
+        ) {
             if (old.useMobileData != s.useMobileData) syncTunnelForNetwork()
             kick.trySend(Unit)
             startDownloads()
@@ -741,6 +748,52 @@ class SubsonicServer(private val app: LocalBeatApp) : MusicServer {
             }
             else -> return uri
         }
+    }
+
+    override fun trackOfStream(uri: Uri): Track? {
+        val id = SubsonicApi.trackId(serverKey(), uri.getQueryParameter("id") ?: return null)
+        return _tracks.value.firstOrNull { it.id == id }
+    }
+
+    override fun streamSource(uri: Uri, format: StreamFormat): StreamSource {
+        val url = uri.toString()
+        return StreamSource(
+            if (format == StreamFormat.FLAC) Uri.parse(SubsonicApi.originalUrl(url)) else uri,
+            streamCacheKey(uri.getQueryParameter("id").orEmpty(), format),
+        )
+    }
+
+    override fun streamCacheKey(track: Track, format: StreamFormat) = streamCacheKey(track.serverSongId, format)
+
+    /** By the address in Settings: through the built-in tunnel, streams come from a local one that changes. */
+    private fun streamCacheKey(songId: String, format: StreamFormat) =
+        StreamAhead.cacheKey(SubsonicApi.normalize(_settings.value.address), songId, format)
+
+    override fun streamNetwork(): StreamNetwork {
+        val caps = runCatching { connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities) }.getOrNull()
+        return StreamNetwork(
+            metered = connectivity.isActiveNetworkMetered,
+            // Through a VPN this is its underlying network's. Unknown counts as not roaming; metered still holds.
+            roaming = caps != null && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+            dataSaver = connectivity.restrictBackgroundStatus != android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
+        )
+    }
+
+    override fun opusCanSeek(track: Track): Boolean {
+        val a = api ?: return false
+        if (meteredBlock() != null) return false
+        return runCatching {
+            val c = URL(a.streamUrl(track.serverSongId)).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 5_000
+                c.readTimeout = 5_000
+                c.setRequestProperty("Range", "bytes=0-0")
+                // Still converting: 200, without ranges.
+                c.responseCode == HttpURLConnection.HTTP_PARTIAL
+            } finally {
+                c.disconnect()
+            }
+        }.getOrDefault(false)
     }
 
     private fun offlineFile(id: String): File? =

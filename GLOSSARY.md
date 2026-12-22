@@ -69,6 +69,10 @@ _Avoid_: Up Next
 **Player**:
 The transport controls and the playing song. At the top of the screen on the phone; a bottom bar in Studio.
 
+**Road noise compression**:
+Lifting the quiet parts of a song and holding the loud ones, so music stays audible in the car: Off, Low or High.
+_Avoid_: Night mode, Loudness, Normalisation
+
 **Lyrics**:
 The words of a song, kept in its file (`LYRICS` tag), found on LRCLIB by Studio ("Find lyrics"). LocalBeatStudio ADR-0002.
 
