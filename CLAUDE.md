@@ -86,6 +86,10 @@ and LocalBeat Studio.)
 - Without developer settings: install with the Play Store as installer
   (`adb install -i com.android.vending`, the user's call, not done) or a
   Play Console testing track
+- Road noise compression (issue #24, `audio/RoadNoise.kt`): Off / Low / High in
+  Settings and on Android Auto's playing screen; "Turn on with Android Auto"
+  uses `CarConnection` (androidx.car.app). The levels are starting values, to be
+  tuned in the car
 - Voice ("Hey Google, play … on LocalBeat"): Auto sends it to the session as a
   `searchQuery` item; the phone starts `MainActivity` with
   `MEDIA_PLAY_FROM_SEARCH` (`playback/VoiceRequest.kt`, 0.9.19). Both end in
@@ -152,7 +156,8 @@ tools/publish-apk.sh   # Connected APK -> the server's admin page (onboarding do
 - Code map: `tags/` (Ogg/Vorbis reader), `library/` (scan, cache, grouping),
   `art/` (cover cache + content provider for Auto), `audio/` (10-band EQ as
   an ExoPlayer AudioProcessor, so it applies on every output; boosts lower the
-  volume to avoid clipping; takes 16-bit or float PCM only), `playback/`
+  volume to avoid clipping; takes 16-bit or float PCM only; then road noise
+  compression, `RoadNoiseProcessor`), `playback/`
   (MediaLibraryService, browse tree, saved queue), `ui/` (Compose)
 
 ## Editions (product flavours)
@@ -208,12 +213,24 @@ edition adds the network and a "Use remote server" checkbox.
 - **Dead spots on mobile data** (user, 2026-12-13: a minute without coverage
   in town is the benchmark for unbroken music): `playback/StreamAhead.kt`.
   The player reads 10 minutes ahead (Media3's default was 50 s), and every
-  server stream it reads goes into a 256 MB disk cache keyed by server + song
+  server stream it reads goes into a disk cache (256 MB to 1 GB) keyed by server + song
   + format (not the URL: its login salt changes). A song on the phone whole
   plays while the server is out of reach (also on mobile data with that
   turned off) and seeks (replaces the old `fetchWhole`, which downloaded the
   song only to throw it away). Reconnecting: `STEADY_MS` 8 s (was 2 min),
   asked every 5 s while out of reach (was 15 s)
+- **FLAC or Opus** (issue #23): CD rips stream as the original FLAC on wired
+  headphones and Android Auto, else Opus. The rule is `streamFormat` in
+  `playback/StreamQuality.kt`; on mobile data only with "FLAC on mobile data",
+  never while roaming or with Data Saver. `playback/StreamLoader.kt` settles
+  the format when a song starts loading, per ExoPlayer data source, so seeks
+  and reconnections never mix the two. FLAC is held in memory up to 32 MB; the
+  next songs go straight to disk (up to 1 GB, unmetered only). A FLAC that
+  stalls 4 s carries on as Opus, as do the next 3 songs. Kept songs stay Opus.
+  Cache keys use the address in Settings, not the URL: the built-in tunnel's
+  local address changes at every start
+- **Never turn on Media3's float output**: it skips the equaliser and road
+  noise compression for 24-bit songs
 - **Catalogue refresh** (0.9.6, 2026-11-17): fetched at process start, on
   settings changes, with Refresh (Settings → Music server) and "Rescan
   library", and on coming back on screen when older than 5 min

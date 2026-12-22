@@ -251,6 +251,9 @@ internal class SubsonicApi(
     }
 
     companion object {
+        /** A [streamUrl] with the server's original file instead (FLAC for a CD rip); it can seek at once. */
+        fun originalUrl(streamUrl: String) = streamUrl.replace("&maxBitRate=160", "").replace("format=opus", "format=raw")
+
         const val API_VERSION = "1.16.1"
         const val CLIENT = "LocalBeat"
         private const val PAGE = 500

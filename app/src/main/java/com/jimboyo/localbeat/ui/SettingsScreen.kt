@@ -27,6 +27,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ import com.jimboyo.localbeat.AppFont
 import com.jimboyo.localbeat.BuildConfig
 import com.jimboyo.localbeat.ColorStyle
 import com.jimboyo.localbeat.ThemeMode
+import com.jimboyo.localbeat.audio.RoadNoise
 import com.jimboyo.localbeat.library.Library
 import com.jimboyo.localbeat.server.KeptStorageStats
 import com.jimboyo.localbeat.server.ServerStatus
@@ -80,6 +84,8 @@ fun SettingsScreen(ui: Ui, lib: Library) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
+            RoadNoiseSettings(ui)
+
             ServerSettingsEntry(ui)
 
             val serverEnabled = ui.app.server?.settings?.collectAsStateWithLifecycle()?.value?.enabled == true
@@ -114,6 +120,41 @@ fun SettingsScreen(ui: Ui, lib: Library) {
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun RoadNoiseSettings(ui: Ui) {
+    val store = ui.app.roadNoise
+    val state by store.state.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("Road noise compression", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Lifts the quiet parts of a song and holds the loud ones, so music stays audible in the car.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            RoadNoise.entries.forEachIndexed { i, l ->
+                SegmentedButton(
+                    selected = state.level == l,
+                    onClick = { store.choose(l) },
+                    shape = SegmentedButtonDefaults.itemShape(i, RoadNoise.entries.size),
+                ) { Text(l.label) }
+            }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable { store.setAuto(!state.auto) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Turn on with Android Auto", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Road noise compression comes on (${state.lastOn.label}) when Android Auto connects, and goes off after the drive.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = state.auto, onCheckedChange = store::setAuto)
     }
 }
 

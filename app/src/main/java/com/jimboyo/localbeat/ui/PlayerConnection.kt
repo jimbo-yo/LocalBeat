@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -42,6 +43,9 @@ class PlayerConnection(private val context: Context) {
     var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
         private set
     var durationMs by mutableStateOf(0L)
+        private set
+    /** What the playing song really comes in (FLAC, Opus…), or null while unknown. */
+    var format by mutableStateOf<String?>(null)
         private set
     var queue by mutableStateOf<List<QueueEntry>>(emptyList())
         private set
@@ -102,6 +106,7 @@ class PlayerConnection(private val context: Context) {
         shuffle = p.shuffleModeEnabled
         repeatMode = p.repeatMode
         durationMs = p.duration.coerceAtLeast(0)
+        format = p.currentTracks.groups.firstOrNull { it.isSelected }?.getTrackFormat(0)?.sampleMimeType?.let(FORMATS::get)
         if (positionChanged) positionRevision++
         val seen = HashMap<String, Int>()
         val q = List(p.mediaItemCount) { i ->
@@ -251,6 +256,13 @@ class PlayerConnection(private val context: Context) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+    }
+
+    private companion object {
+        val FORMATS = mapOf(
+            MimeTypes.AUDIO_FLAC to "FLAC", MimeTypes.AUDIO_OPUS to "Opus", MimeTypes.AUDIO_AAC to "AAC",
+            MimeTypes.AUDIO_MPEG to "MP3", MimeTypes.AUDIO_VORBIS to "Vorbis",
+        )
     }
 
     /** [mixed] on the first item of a list tells the service the list is already shuffled. */

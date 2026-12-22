@@ -140,7 +140,7 @@ private fun NowPlayingArtSection(ui: Ui, lib: Library, track: Track?, album: Alb
                 when {
                     turn <= 90f || track == null -> AlbumArt(album, Modifier.fillMaxSize(), maxPx = 1200, cornerRadius = 14.dp)
                     lastBack == CoverFace.Lyrics -> CoverLyrics(ui, track, album, back)
-                    else -> CoverBack(track, album, back)
+                    else -> CoverBack(track, album, ui.player.format, back)
                 }
             }
             // The visible ways in: they stay put while the cover turns.
@@ -275,7 +275,7 @@ private fun TagLines(tags: List<@Composable () -> Unit>, expanded: Boolean, togg
 
 /** The back of the cover: what the files' tags say about the song and its album. Never guessed. */
 @Composable
-private fun CoverBack(track: Track, album: Album?, modifier: Modifier) {
+private fun CoverBack(track: Track, album: Album?, playingFormat: String?, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
     val artist = track.artist.ifBlank { track.filedUnder }
     val about = buildList<Pair<String, String>> {
@@ -300,8 +300,10 @@ private fun CoverBack(track: Track, album: Album?, modifier: Modifier) {
     }
     // Like the small print at the foot of a sleeve: where this copy comes from.
     val source = buildList<Pair<String, String>> {
-        if (track.onServer) add("Source" to if (track.cdRip) "Music server · CD rip" else "Music server")
-        else {
+        if (track.onServer) {
+            add("Source" to if (track.cdRip) "Music server · CD rip" else "Music server")
+            playingFormat?.let { add("Playing as" to it) }
+        } else {
             val ext = track.path.substringAfterLast('.', "").uppercase()
             val kbps = if (track.durationMs > 0) track.size * 8 / track.durationMs else 0
             add("File" to listOfNotNull(ext.ifBlank { null }, "%.1f MB".format(track.size / 1_048_576.0), if (kbps > 0) "about $kbps kbps" else null).joinToString(" · "))
